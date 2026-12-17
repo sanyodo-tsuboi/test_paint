@@ -1,0 +1,19 @@
+{
+  "name": "framecut",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build"
+  },
+  "dependencies": {
+    "ag-psd": "34.2.6",
+    "lucide": "1.92.0"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.0",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.0",
+    "vite-plugin-singlefile": "^2.3.0"
+  }
+}

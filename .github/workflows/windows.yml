@@ -1,0 +1,66 @@
+name: Framecut Windows x64
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Package and verify Electron for Windows
+        run: |
+          curl --fail --location --retry 3 --silent --show-error \
+            https://github.com/electron/electron/releases/download/v45.7.0/electron-v45.7.0-win32-x64.zip \
+            --output runtime.zip
+          python3 package_windows.py runtime.zip portable.zip
+          unzip -q portable.zip -d artifact
+          test -s artifact/Framecut/Framecut.exe
+      # Actions wraps the directory in a single ZIP for the download.
+      - uses: actions/upload-artifact@v7
+        id: upload
+        with:
+          name: Framecut-Windows-x64
+          path: artifact/Framecut/
+          if-no-files-found: error
+          retention-days: 90
+      - name: Show download link
+        run: |
+          echo '[Framecut-Windows-x64.zip をダウンロード](${{ steps.upload.outputs.artifact-url }})' >> "$GITHUB_STEP_SUMMARY"
+          echo 'すべて展開し、Framecut.exe を起動してください。' >> "$GITHUB_STEP_SUMMARY"
+
+  windows:
+    needs: package
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v8
+        with:
+          name: Framecut-Windows-x64
+          path: portable
+      - name: Launch the downloaded EXE and round-trip a layered PSD
+        run: node smoke-desktop.mjs portable/Framecut.exe
