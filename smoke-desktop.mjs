@@ -5,13 +5,15 @@ import { join, resolve } from 'node:path'
 import { _electron as electron } from 'playwright-core'
 
 // Two page sizes and a solid blue second page make page choice and scale observable.
-function testPdf() {
-  const paint = '0 0 1 rg 0 0 144 72 re f\n'
+function testPdf(a4 = false) {
+  const paint = '0 0 1 rg 0 0 600 850 re f\n'
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
     '<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>',
     '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << >> >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 144 72] /Resources << >> /Contents 5 0 R >>',
+    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' +
+      (a4 ? '595.27559 841.88976' : '144 72') +
+      '] /Resources << >> /Contents 5 0 R >>',
     '<< /Length ' + paint.length + ' >>\nstream\n' + paint + 'endstream',
   ]
   let pdf = '%PDF-1.4\n'
@@ -34,19 +36,28 @@ const app = await electron.launch({
 
 try {
   const page = await app.firstWindow()
-  page.setDefaultTimeout(15000)
+  page.setDefaultTimeout(45000)
   const sample = (y = 100) =>
     page
       .locator('#picture')
       .evaluate((canvas, y) => Array.from(canvas.getContext('2d').getImageData(200, y, 1, 1).data), y)
-  async function exportPSD(filename) {
+  async function saveAs(filename) {
     const saved = join(directory, filename)
-    await app.evaluate(({ session }, destination) => {
-      // Supply the save-dialog destination on unattended runners.
+    await app.evaluate(({ session, dialog }, destination) => {
+      // Stub only the user's choice. The real main process must route and write the download.
+      dialog.showSaveDialog = async (_window, options) => {
+        globalThis.extensions = options.filters.flatMap((f) => f.extensions)
+        return { filePath: destination, canceled: false }
+      }
       globalThis.exportResult = new Promise((resolve) => {
-        const timer = setTimeout(() => resolve('timeout'), 15000)
+        const timer = setTimeout(() => resolve('timeout'), 60000)
         session.defaultSession.once('will-download', (_event, item) => {
-          item.setSavePath(destination)
+          if (item.getSavePath() !== destination) {
+            item.cancel()
+            clearTimeout(timer)
+            resolve('wrong path: ' + item.getSavePath())
+            return
+          }
           item.once('done', (_event, state) => {
             clearTimeout(timer)
             resolve(state)
@@ -54,19 +65,50 @@ try {
         })
       })
     }, saved)
-    await page.locator('header [data-act=save]').click()
+    if (filename.endsWith('.png')) {
+      await page.locator('button[data-menu=file]').click()
+      await page.locator('#menu [data-act=save]').click()
+    } else if (filename.endsWith('.jpg')) {
+      await page.keyboard.press('Control+Shift+s')
+    } else await page.locator('header [data-act=save]').click()
     assert.equal(await app.evaluate(() => globalThis.exportResult), 'completed')
+    assert.deepEqual(await app.evaluate(() => globalThis.extensions), ['psd', 'jpg', 'jpeg', 'png', 'pdf'])
     return saved
   }
   const start = page.locator('#start')
   await start.waitFor()
   assert.equal(await page.locator('#filename').textContent(), '')
   assert.equal(await page.locator('.layer').count(), 0)
+  assert.equal(await page.locator('#newWidth').inputValue(), '700')
+  assert.equal(await page.locator('#newHeight').inputValue(), '700')
+  assert.equal(await page.locator('.swatches input:checked').inputValue(), 'transparent')
+  assert.equal(
+    await page.locator('link[rel=icon]').evaluate((link) => link.href.startsWith('data:image/png')),
+    true,
+  )
+  await page.locator('#categories button', { hasText: 'オリジナルサイズ' }).click()
+  await page.locator('#presets button', { hasText: '600 × 600' }).click()
+  assert.equal(await page.locator('#newWidth').inputValue(), '600')
+  assert.equal(await page.locator('#newHeight').inputValue(), '600')
   await page.locator('#newWidth').fill('300')
   await page.locator('#newHeight').fill('200')
   await page.locator('#create').click()
   assert.equal(await page.locator('#size').textContent(), '300 × 200 px')
-  assert.deepEqual(await sample(), [255, 255, 255, 255])
+  assert.deepEqual(await sample(), [0, 0, 0, 0])
+  const png = await saveAs('transparent.png')
+  assert.equal((await readFile(png)).readUInt32BE(0), 0x89504e47)
+  const jpg = await saveAs('white.jpg')
+  assert.equal((await readFile(jpg)).readUInt16BE(0), 0xffd8)
+  for (const [path, expected] of [
+    [png, [0, 0, 0, 0]],
+    [jpg, [255, 255, 255, 255]],
+  ]) {
+    await page.locator('#file').setInputFiles(path)
+    await page.locator('#filename', { hasText: path === png ? 'transparent.png' : 'white.jpg' }).waitFor()
+    assert.deepEqual(await sample(), expected)
+    await page.keyboard.press('Control+w')
+  }
+  console.log('Original sizes, default transparency, PNG alpha and JPEG white background passed.')
   await page.keyboard.press('Control+n')
   await page.locator('#backToEditor').click()
   assert.equal(await page.locator('#size').textContent(), '300 × 200 px')
@@ -92,7 +134,7 @@ try {
     assert.deepEqual(await sample(), [0, 0, 255, 255])
   }
   await checkPage()
-  const imported = await exportPSD('imported.psd')
+  const imported = await saveAs('imported.psd')
   await page.keyboard.press('Control+w')
   await start.waitFor()
   await page.locator('#file').setInputFiles(imported)
@@ -102,12 +144,40 @@ try {
   await start.waitFor()
   console.log('New document, PDF page selection, resolution, pixels and PSD round trip passed.')
 
+  await page
+    .locator('#file')
+    .setInputFiles({ name: 'a4.pdf', mimeType: 'application/pdf', buffer: testPdf(true) })
+  await page.locator('#nextPage').click()
+  await page.locator('#pdfPpi').fill('700')
+  await page.locator('#pdfError:not(:empty)').waitFor()
+  assert.ok(await page.locator('#pdfConfirm').isDisabled())
+  await page.locator('#pdfPpi').fill('600')
+  await page.locator('#pdfConfirm').click()
+  await page.locator('#filename', { hasText: 'a4_p2.psd' }).waitFor()
+  async function checkA4() {
+    assert.equal(await page.locator('#size').textContent(), '4961 × 7016 px')
+    assert.equal(await page.locator('#resolution').textContent(), '600 ppi')
+    assert.deepEqual(await sample(), [0, 0, 255, 255])
+  }
+  await checkA4()
+  const pdf = await saveAs('export.pdf')
+  assert.equal((await readFile(pdf)).toString('ascii', 0, 5), '%PDF-')
+  await page.keyboard.press('Control+w')
+  await start.waitFor()
+  await page.locator('#file').setInputFiles(pdf)
+  await page.locator('#pdfPpi').fill('600')
+  await page.locator('#pdfConfirm').click()
+  await page.locator('#filename', { hasText: 'export_p1.psd' }).waitFor()
+  await checkA4()
+  await page.keyboard.press('Control+w')
+  await start.waitFor()
+  console.log('600 ppi A4 PDF import, PDF save, re-open and oversized page rejection passed.')
   await page.locator('.start-links [data-act=sample]').click()
 
   await page.locator('#filename:not(:empty)').waitFor()
   await page.locator('.properties [data-act=apply]').click()
   assert.equal(await page.locator('#size').textContent(), '284 × 199 px')
-  const saved = await exportPSD('cropped.psd')
+  const saved = await saveAs('cropped.psd')
   const bytes = await readFile(saved)
   assert.equal(bytes.toString('ascii', 0, 4), '8BPS')
   assert.equal(bytes.readUInt32BE(14), 199)

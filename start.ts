@@ -3,6 +3,8 @@ import { ctx, surface, type Surface } from './pixels'
 import { el } from './view'
 
 const presets = [
+  { name: 'オリジナル 700', category: 'オリジナルサイズ', w: 700, h: 700, ppi: 72, art: 'mint' },
+  { name: 'オリジナル 600', category: 'オリジナルサイズ', w: 600, h: 600, ppi: 72, art: 'iris' },
   { name: 'フル HD', category: '画面', w: 1920, h: 1080, ppi: 72, art: 'lagoon' },
   { name: 'A4', category: '印刷', w: 2480, h: 3508, ppi: 300, art: 'dusk' },
   { name: '正方形', category: 'SNS', w: 1080, h: 1080, ppi: 72, art: 'bloom' },
@@ -39,7 +41,7 @@ const buttons = presets.map((preset) => {
   picture.className = 'preset-image'
   const poster = document.createElement('i')
   poster.className = preset.art
-  poster.style.aspectRatio = String(preset.w / preset.h)
+  poster.style.setProperty('--ratio', String(preset.w / preset.h))
   picture.append(poster, createElement(Check))
   const size = document.createElement('small')
   size.textContent = preset.w + ' × ' + preset.h + ' px'

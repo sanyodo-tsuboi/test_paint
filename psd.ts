@@ -1,6 +1,17 @@
 import { styled } from './effects'
 import { readPsd, writePsd, ColorMode, type Layer, type Psd } from 'ag-psd'
-import { pixels, ctx, surface, data, adjust, maskCanvas, toAlpha, layerFrom, type Surface } from './pixels'
+import {
+  validateSize,
+  pixels,
+  ctx,
+  surface,
+  data,
+  adjust,
+  maskCanvas,
+  toAlpha,
+  layerFrom,
+  type Surface,
+} from './pixels'
 
 export type Rect = { x: number; y: number; w: number; h: number }
 export type DocumentData = { name: string; psd: Psd; layers: Layer[] }
@@ -30,10 +41,10 @@ export function isBackground(l: Layer) {
 export function load(bytes: ArrayBuffer, name: string): DocumentData {
   const header = new DataView(bytes)
   if (bytes.byteLength < 26 || header.getUint32(0) !== 0x38425053 || header.getUint16(4) !== 1)
-    throw Error('PSD / PNG / JPEGを指定してください。')
+    throw Error('PSD / PDF / PNG / JPEGを指定してください。')
   if (header.getUint16(22) !== 8 || ![ColorMode.RGB, ColorMode.CMYK].includes(header.getUint16(24)))
     throw Error('RGB または CMYK 8 bit のPSDを開いてください。')
-  surface(header.getUint32(18), header.getUint32(14))
+  validateSize(header.getUint32(18), header.getUint32(14))
   const psd = readPsd(bytes, { useImageData: true, skipThumbnail: true })
   const layers: Layer[] = psd.children?.length
     ? psd.children

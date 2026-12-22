@@ -4,8 +4,8 @@ export type Surface = HTMLCanvasElement
 export type Point = { x: number; y: number }
 
 export function validateSize(w: number, h: number) {
-  if (!Number.isFinite(w * h) || w < 1 || h < 1 || w > 16384 || h > 16384 || w * h > 25_000_000)
-    throw Error('サイズは各辺 1〜16,384 px、合計 2,500 万画素以内にしてください。')
+  if (!Number.isFinite(w * h) || w < 1 || h < 1 || w > 16384 || h > 16384 || w * h > 40_000_000)
+    throw Error('サイズは各辺 1〜16,384 px、合計 4,000 万画素以内にしてください。')
 }
 export function surface(w: number, h: number) {
   validateSize(w, h)
@@ -37,14 +37,18 @@ export function pixels(layer: Layer) {
   }
   return image
 }
+// The caller hands over the finished canvas. Reuse it for display instead of
+// allocating a second full-size canvas when the layer is first painted.
 export function layerFrom(canvas: Surface, name: string, x = 0, y = 0): Layer {
+  const imageData = data(canvas)
+  cache.set(imageData, canvas)
   return {
     name,
     left: x,
     top: y,
     right: x + canvas.width,
     bottom: y + canvas.height,
-    imageData: data(canvas),
+    imageData,
     blendMode: 'normal',
     opacity: 1,
   }

@@ -1,6 +1,6 @@
 .starting main,
 .starting .options,
-.starting header > :not(.brand, .start-links),
+.starting header > :not(.start-links),
 body:not(.starting) .start-links {
   display: none;
 }
@@ -23,7 +23,7 @@ body:not(.starting) .start-links {
 }
 .new-layout {
   margin: auto;
-  width: min(100%, 1060px);
+  width: min(100%, 1140px);
   display: grid;
   grid-template-columns: minmax(0, 1fr) 320px;
   gap: clamp(14px, 3vh, 32px) 32px;
@@ -42,7 +42,8 @@ body:not(.starting) .start-links {
 }
 #categories {
   display: flex;
-  gap: 20px;
+  gap: clamp(4px, 1.5vw, 20px);
+  overflow-x: auto;
   border-bottom: 1px solid var(--border);
   margin-bottom: 20px;
 }
@@ -59,7 +60,7 @@ body:not(.starting) .start-links {
 }
 #presets {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
 }
 #presets button {
@@ -91,6 +92,7 @@ body:not(.starting) .start-links {
   font-size: 12px;
 }
 .preset-image {
+  container-type: size;
   position: relative;
   display: grid;
   place-items: center;
@@ -119,8 +121,8 @@ body:not(.starting) .start-links {
 }
 .preset-image i {
   display: block;
-  height: 68%;
-  max-width: 78%;
+  height: min(68%, calc(78cqw / var(--ratio)));
+  aspect-ratio: var(--ratio);
   position: relative;
   overflow: hidden;
   box-shadow: 0 5px 12px #0004;
@@ -130,6 +132,31 @@ body:not(.starting) .start-links {
   content: '';
   position: absolute;
   inset: 0;
+}
+.mint {
+  background: linear-gradient(145deg, #8df8ce, #20ad9c);
+}
+.mint:before,
+.iris:before {
+  background:
+    radial-gradient(circle at 12% 95%, #14555a 27%, transparent 28%),
+    radial-gradient(circle at 12% 95%, #107778 42%, transparent 43%),
+    radial-gradient(circle at 12% 95%, #12a299 57%, transparent 58%),
+    radial-gradient(circle at 12% 95%, #4cdebd 72%, transparent 73%);
+}
+.mint:after,
+.iris:after {
+  background: radial-gradient(circle at 72% 29%, #ffedb6 12%, transparent 13%);
+}
+.iris {
+  background: linear-gradient(145deg, #bfb5ff, #6262dd);
+}
+.iris:before {
+  transform: scaleX(-1);
+  filter: hue-rotate(75deg);
+}
+.iris:after {
+  transform: scaleX(-1);
 }
 .lagoon {
   background:
@@ -416,7 +443,7 @@ body:not(.starting) .start-links {
     max-width: 650px;
   }
 }
-@media (max-width: 550px) {
+@media (max-width: 620px) {
   #presets {
     grid-template-columns: 1fr 1fr;
   }
@@ -429,8 +456,5 @@ body:not(.starting) .start-links {
   }
   .start-links svg {
     display: none;
-  }
-  .starting .brand {
-    margin: 0;
   }
 }

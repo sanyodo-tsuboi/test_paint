@@ -60,10 +60,15 @@ function choosePage(pdf: PDFDocumentProxy, name: string): Promise<Result | undef
     output.textContent = w + ' × ' + h + ' px'
     try {
       validateSize(w, h)
+      if (w * h > 25_000_000) {
+        const mib = Math.ceil((w * h * 4) / 1024 ** 2)
+        output.textContent +=
+          '（1レイヤーの画素データだけで約' + mib + ' MiB。メモリ不足の場合は解像度を下げてください）'
+      }
       submit.disabled = false
       return { w, h, viewport }
     } catch (e) {
-      error.textContent = (e as Error).message
+      error.textContent = (e as Error).message + ' 解像度を下げてください。'
     }
   }
   async function showPage() {

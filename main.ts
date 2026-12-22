@@ -1,3 +1,4 @@
+import { pdfFile, rasterFile, type Format } from './export'
 import { onCreate, start, hideStart, showStart } from './start'
 import { importPdf, pdfDialog } from './pdf'
 import { repair, styleDialog } from './effects'
@@ -455,34 +456,52 @@ function apply() {
   })
   message(area.w + ' × ' + area.h + ' px に切り抜きました')
 }
-function save(format = 'psd', quality = 0.95) {
+const saving = el<HTMLDialogElement>('saving')
+async function save(format: Format | 'choose' = 'choose', quality = 0.95) {
   if (pen.length) return message('Enter でパスを確定してから保存してください。')
-  const area = state.selection && tool === 'crop' ? state.selection : undefined
-  const layers = area ? reframe(state.layers, state.frame, area) : state.layers
-  const canvas = area ? surface(area.w, area.h) : picture
-  if (area) draw(layers, area, canvas)
-  const download = (blob: Blob | null) => {
-    if (!blob) return message('書き出しに失敗しました。')
+  if (saving.open) return
+  const base = doc.name.replace(/\.[^.]*$/, '')
+  const current = tab
+  let ticket: string | undefined
+  try {
+    if (format === 'choose') {
+      if (window.framecut) {
+        const choice = await window.framecut.chooseSave(base)
+        if (!choice || current !== tab) return
+        format = choice.format
+        ticket = choice.ticket
+      } else {
+        ask('名前を付けて保存', [['format', 'ファイル形式', 'PSD', ['PSD', 'JPG', 'PNG', 'PDF']]], (v) =>
+          save(v.format.toLowerCase() as Format),
+        )
+        return
+      }
+    }
+    const area = state.selection && tool === 'crop' ? state.selection : undefined
+    const layers = area ? reframe(state.layers, state.frame, area) : state.layers
+    const canvas = area ? surface(area.w, area.h) : picture
+    if (area) draw(layers, area, canvas)
+    let blob: Blob
+    if (format === 'psd' || format === 'cmyk') {
+      blob = new Blob([encode(doc, layers, canvas, state.ppi, format === 'cmyk')], {
+        type: 'image/vnd.adobe.photoshop',
+      })
+    } else if (format === 'pdf') {
+      saving.showModal()
+      blob = await pdfFile(canvas, state.ppi)
+    } else {
+      blob = await rasterFile(canvas, format, quality)
+    }
     const link = document.createElement('a')
     link.href = URL.createObjectURL(blob)
-    link.download = doc.name.replace(/\.[^.]*$/, '') + (format === 'cmyk' ? '_CMYK.psd' : '_編集.' + format)
+    link.download = ticket ?? base + (format === 'cmyk' ? '_CMYK.psd' : '_編集.' + format)
     link.click()
     setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+  } catch (error) {
+    message('保存に失敗しました。' + (error as Error).message)
+  } finally {
+    if (saving.open) saving.close()
   }
-  if (format === 'psd' || format === 'cmyk')
-    download(
-      new Blob([encode(doc, layers, canvas, state.ppi, format === 'cmyk')], {
-        type: 'image/vnd.adobe.photoshop',
-      }),
-    )
-  else if (format === 'jpg') {
-    const out = surface(canvas.width, canvas.height)
-    const g = ctx(out)
-    g.fillStyle = 'white'
-    g.fillRect(0, 0, out.width, out.height)
-    g.drawImage(canvas, 0, 0)
-    out.toBlob(download, 'image/jpeg', quality)
-  } else canvas.toBlob(download, 'image/png')
 }
 function disabled(action: string) {
   switch (action) {
@@ -519,7 +538,7 @@ function updateSelection() {
     .querySelector('header [data-act=save]')!
     .setAttribute(
       'title',
-      s && tool === 'crop' ? '選択範囲をPSDに書き出し (Ctrl+S)' : 'PSDを書き出し (Ctrl+S)',
+      s && tool === 'crop' ? '選択範囲に名前を付けて保存 (Ctrl+S)' : '名前を付けて保存 (Ctrl+S)',
     )
   for (const key of fields) {
     const field = el<HTMLInputElement>(key)
@@ -621,13 +640,23 @@ function options() {
 let lastMask: Surface | undefined, edges: Surface | undefined
 function paintOverlay() {
   const { frame, mask } = state
+  if (!mask) lastMask = edges = undefined
+  if (
+    !(mask && tool !== 'crop') &&
+    !(tool === 'pen' && pen.length) &&
+    !(tool === 'lasso' && pathPoints.length)
+  ) {
+    // A full-page transparent overlay alone would consume 133 MiB for A4 at 600 ppi.
+    if (overlay.width) overlay.width = 0
+    return
+  }
   if (overlay.width !== frame.w || overlay.height !== frame.h) {
     overlay.width = frame.w
     overlay.height = frame.h
   }
   const g = ctx(overlay)
   g.clearRect(0, 0, frame.w, frame.h)
-  if (mask && tool !== 'crop') {
+  if (mask) {
     if (lastMask !== mask) {
       lastMask = mask
       edges = border(mask)
@@ -1195,8 +1224,9 @@ function layerAction(action: string) {
     case 'hue/saturation':
       correction(action)
       break
+    case 'pdf':
     case 'png':
-      save('png')
+      save(action)
       break
     case 'jpg':
       ask('JPEG 書き出し', [['quality', '画質 (%)', 95, 1, 100]], (v) => save('jpg', +v.quality / 100))
@@ -1228,6 +1258,12 @@ function layerAction(action: string) {
         else {
           tab = undefined
           undo.length = redo.length = 0
+          picture.width = overlay.width = 0
+          lastMask = edges = undefined
+          clearSelection()
+          state.layers = []
+          doc.layers = []
+          doc.psd = { width: 0, height: 0 }
           el('filename').textContent = ''
           el('layerList').replaceChildren()
           showStart(false)
@@ -1456,15 +1492,16 @@ mini.onpointermove = (e) => {
 }
 const menus: Record<string, string[][]> = {
   file: [
-    ['embed', '画像を埋め込み配置'],
-    ['cmyk', 'CMYK PSD 書き出し（簡易）'],
     ['new', '新規作成', 'Ctrl N'],
     ['open', '開く', 'Ctrl O'],
     ['closeTab', '書類を閉じる', 'Ctrl W'],
+    ['save', '名前を付けて保存…', 'Ctrl S'],
+    ['embed', '画像を埋め込み配置'],
+    ['cmyk', 'CMYK PSD 書き出し（簡易）'],
     ['png', 'PNG 書き出し'],
     ['jpg', 'JPEG 書き出し'],
+    ['pdf', 'PDF 書き出し'],
     ['sample', 'サンプルを開く'],
-    ['save', 'PSDを書き出し', 'Ctrl S'],
   ],
   edit: [
     ['undo', '元に戻す', 'Ctrl Z'],
@@ -1614,7 +1651,15 @@ document.addEventListener('click', (e) => {
   }
 })
 document.addEventListener('keydown', (e) => {
-  if (pdfDialog.open || settings.open || help.open || e.isComposing || menu.matches(':popover-open')) return
+  if (
+    saving.open ||
+    pdfDialog.open ||
+    settings.open ||
+    help.open ||
+    e.isComposing ||
+    menu.matches(':popover-open')
+  )
+    return
   if (!start.hidden) {
     if (e.key === 'Escape' && tab) hideStart()
     if ((e.ctrlKey || e.metaKey) && ['o', 'n'].includes(e.key.toLowerCase())) {
@@ -1628,7 +1673,7 @@ document.addEventListener('keydown', (e) => {
       e.preventDefault()
       e.target.blur()
     }
-    if (!(e.ctrlKey || e.metaKey) || e.key !== 's') return
+    if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's') return
     e.target.blur()
   }
   const key = e.key.toLowerCase()
@@ -1825,7 +1870,7 @@ window.ondragleave = () => document.body.classList.remove('dragging')
 window.ondrop = (e) => {
   e.preventDefault()
   document.body.classList.remove('dragging')
-  enqueue(e.dataTransfer?.files)
+  if (!saving.open) enqueue(e.dataTransfer?.files)
 }
 el('backToEditor').onclick = hideStart
 onCreate((canvas, title, ppi) => {

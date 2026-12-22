@@ -1,4 +1,5 @@
-const { app, BrowserWindow, session, Menu, dialog } = require('electron')
+const { app, BrowserWindow, session, Menu, dialog, ipcMain } = require('electron')
+const { randomUUID } = require('node:crypto')
 const path = require('node:path')
 const { pathToFileURL } = require('node:url')
 app.setName('Framecut')
@@ -25,6 +26,7 @@ app.whenReady().then(() => {
     reply({ cancel: url !== origin && !url.startsWith('blob:') && !url.startsWith('data:') })
   })
   const win = new BrowserWindow({
+    icon: path.join(__dirname, 'framecut.png'),
     width: 1480,
     height: 960,
     minWidth: 1000,
@@ -32,6 +34,7 @@ app.whenReady().then(() => {
     backgroundColor: '#1d1f22',
     title: 'Framecut',
     webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
       sandbox: true,
       contextIsolation: true,
       nodeIntegration: false,
@@ -52,11 +55,54 @@ app.whenReady().then(() => {
     })
     if (answer === 1) event.preventDefault()
   })
-  local.on('will-download', (event, item) => {
+  const filters = [
+    { name: 'Photoshop PSD', extensions: ['psd'] },
+    { name: 'JPEG', extensions: ['jpg', 'jpeg'] },
+    { name: 'PNG', extensions: ['png'] },
+    { name: 'PDF', extensions: ['pdf'] },
+  ]
+  let pendingSave
+  ipcMain.handle('framecut:choose-save', async (event, name) => {
+    if (
+      event.sender !== win.webContents ||
+      event.senderFrame !== win.webContents.mainFrame ||
+      event.senderFrame.url !== origin ||
+      typeof name !== 'string'
+    )
+      return
+    pendingSave = undefined
+    const { canceled, filePath } = await dialog.showSaveDialog(win, {
+      title: '名前を付けて保存',
+      defaultPath: path.basename(name).replace(/[<>:"/\\|?*]/g, '_') + '_編集.psd',
+      filters,
+    })
+    if (canceled || !filePath) return
+    const ext = path.extname(filePath).slice(1).toLowerCase()
+    if (!filters.some((filter) => filter.extensions.includes(ext))) {
+      dialog.showErrorBox(
+        '保存できません',
+        '拡張子は .psd、.jpg、.jpeg、.png、.pdf のいずれかを指定してください。',
+      )
+      return
+    }
+    const format = ext === 'jpeg' ? 'jpg' : ext
+    // A single matching blob download may use this destination without a second prompt.
+    const ticket = randomUUID() + '.' + format
+    pendingSave = { ticket, filePath }
+    return { format, ticket }
+  })
+  local.on('will-download', (event, item, contents) => {
     const filename = path.basename(item.getFilename())
-    if (!item.getURL().startsWith('blob:') || !/\.(psd|jpg|png)$/i.test(filename))
+    const ext = path.extname(filename).slice(1).toLowerCase()
+    const filter = filters.find((filter) => filter.extensions.includes(ext))
+    if (contents !== win.webContents || !item.getURL().startsWith('blob:') || !filter)
       return event.preventDefault()
-    item.setSaveDialogOptions({ title: '名前を付けて保存', defaultPath: filename })
+    if (pendingSave && pendingSave.ticket === filename) {
+      item.setSavePath(pendingSave.filePath)
+      pendingSave = undefined
+    } else {
+      item.setSaveDialogOptions({ title: '名前を付けて保存', defaultPath: filename, filters: [filter] })
+    }
     item.once('done', (_event, state) => {
       if (state === 'interrupted') dialog.showErrorBox('Framecut', 'ファイルを保存できませんでした。')
     })

@@ -106,7 +106,6 @@ svg {
 }
 header,
 nav,
-.brand,
 .options,
 #currentTool,
 .grid,
@@ -122,33 +121,10 @@ h2,
 }
 header {
   flex: none;
-  height: 58px;
-  padding: 0 18px;
+  height: 48px;
+  padding: 0 14px 0 6px;
   background: #1d1f22;
   border-bottom: 1px solid var(--border);
-}
-.brand {
-  gap: 10px;
-  font:
-    700 20px Arial,
-    sans-serif;
-  letter-spacing: -0.7px;
-  margin-right: 30px;
-  color: #fff;
-}
-.logo {
-  display: grid;
-  place-items: center;
-  background: var(--mint);
-  width: 29px;
-  height: 29px;
-  border-radius: 8px;
-  color: #162925;
-}
-.logo svg {
-  width: 21px;
-  height: 21px;
-  stroke-width: 2.6;
 }
 nav {
   gap: 4px;
@@ -638,9 +614,6 @@ body.collapsed .sidebar {
   .sidebar {
     width: 240px;
   }
-  .brand {
-    margin-right: 8px;
-  }
   footer .extra {
     display: none;
   }
@@ -649,10 +622,6 @@ body.collapsed .sidebar {
   header {
     padding: 0 8px;
     height: 48px;
-  }
-  .brand {
-    font-size: 0;
-    gap: 0;
   }
   header .separator,
   .outline span,
@@ -991,9 +960,6 @@ body.collapsed .sidebar {
   }
 }
 @media (max-width: 1150px) {
-  .brand {
-    margin-right: 10px;
-  }
   nav button {
     padding: 0 6px;
     font-size: 12px;
@@ -1072,10 +1038,6 @@ body.collapsed .sidebar {
 @media (max-width: 989px) {
   header nav {
     display: flex;
-  }
-  header .brand {
-    font-size: 0;
-    gap: 0;
   }
 }
 @media (max-width: 810px) {
