@@ -11,6 +11,7 @@
     <link rel="icon" href="/framecut.png?inline" />
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/start.css" />
+    <link rel="stylesheet" href="/editing.css" />
   </head>
   <body class="starting">
     <header>
@@ -20,6 +21,7 @@
         <button data-menu="image">イメージ</button><button data-menu="layer">レイヤー</button
         ><button data-menu="selection">選択範囲</button>
         <button data-menu="view">表示</button>
+        <button data-menu="window">ウィンドウ</button>
       </nav>
       <div class="grow"></div>
       <button class="icon" data-act="undo" title="元に戻す (Ctrl+Z)"><i data-lucide="undo-2"></i></button>
@@ -212,6 +214,29 @@
             <i data-lucide="check"></i>切り抜きを適用
           </button>
         </section>
+        <section id="adjustments">
+          <h2>
+            <i data-lucide="sliders-horizontal"></i>色調補正<span class="grow"></span>
+            <button data-act="toggleAdjustments" title="色調補正パネルを閉じる">
+              <i data-lucide="x"></i>
+            </button>
+          </h2>
+          <div class="adjust-tools">
+            <button
+              data-act="brightness/contrast"
+              title="明るさ・コントラスト"
+              aria-label="明るさ・コントラスト"
+            >
+              <i data-lucide="sun"></i>明るさ
+            </button>
+            <button data-act="hue/saturation" title="色相・彩度 (Ctrl+U)">
+              <i data-lucide="palette"></i>色相・彩度
+            </button>
+            <button data-act="levels" title="レベル補正 (Ctrl+L)">
+              <i data-lucide="chart-no-axes-column"></i>レベル補正
+            </button>
+          </div>
+        </section>
         <section class="layers">
           <h2><i data-lucide="layers"></i>レイヤー<span class="grow"></span><span id="count"></span></h2>
           <div class="mix">
@@ -251,12 +276,16 @@
         色を交換。レイヤーのマスクをクリックして白で表示、黒で非表示にできます。
       </p>
       <p>
-        T で文字の位置をクリック。P
-        でアンカーを置き、ドラッグで曲線を作成します。既存の点やハンドルを動かし、Enter
-        で確定。文字やパス、調整レイヤーは一覧のダブルクリックで再編集できます。
+        T で文字の位置をクリック。P でアンカーを置き、ドラッグで曲線を作成します。始点の○をクリックするか
+        Enter
+        で閉じて確定します。始点の移動はドラッグします。文字やパス、調整レイヤーは一覧のダブルクリックで再編集できます。
       </p>
       <p>
-        Ctrl+T 自由変形 / Ctrl+J 複製 / Ctrl+Z 元に戻す / Ctrl+S または Ctrl+Shift+S
+        「ウィンドウ」→「色調補正」でパネルの表示を切り替えます。文字の設定で星を押すと、お気に入りに登録・解除できます。
+      </p>
+      <p>
+        Ctrl+T 自由変形（枠内で移動、ハンドルで拡大縮小、枠外で回転、Enter で確定、Esc で取消） / Ctrl+J
+        複製 / Ctrl+Z 元に戻す / Ctrl+S または Ctrl+Shift+S
         で名前を付けて保存（PSD・JPEG・PNG・PDF）。スペース＋ドラッグで移動、ホイールでズーム。
       </p>
       <p>

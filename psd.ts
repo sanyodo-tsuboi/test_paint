@@ -79,7 +79,12 @@ export function fromImage(canvas: Surface, name: string): DocumentData {
   }
 }
 
-export function draw(layers: Layer[], frame: Rect, canvas: Surface) {
+export function draw(
+  layers: Layer[],
+  frame: Rect,
+  canvas: Surface,
+  preview?: { layer: Layer; matrix: DOMMatrix },
+) {
   canvas.width = frame.w
   canvas.height = frame.h
   const g = ctx(canvas)
@@ -114,7 +119,9 @@ export function draw(layers: Layer[], frame: Rect, canvas: Surface) {
       : layer.blendMode && layer.blendMode !== 'normal'
         ? (layer.blendMode.replaceAll(' ', '-') as GlobalCompositeOperation)
         : 'source-over'
+    if (preview?.layer === layer) g.setTransform(preview.matrix)
     g.drawImage(image, x, y)
+    if (preview?.layer === layer) g.resetTransform()
   }
   g.globalAlpha = 1
   g.globalCompositeOperation = 'source-over'

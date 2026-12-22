@@ -27,6 +27,113 @@ function testPdf(a4 = false) {
   )
 }
 
+async function testEditing(page, saveAs) {
+  const find = (selector) => page.locator(selector)
+  const key = (name) => page.keyboard.press(name)
+  const input = (name) => find('#controls [name="' + name + '"]')
+  const panel = (action) => find('#adjustments [data-act="' + action + '"]').click()
+  const apply = () => find('#settings [type=submit]').click()
+  const toggle = async () => {
+    await find('[data-menu=window]').click()
+    await find('#menu [data-act=toggleAdjustments]').click()
+  }
+  const point = async (x, y) => {
+    const box = await find('#picture').boundingBox()
+    await page.mouse.click(box.x + x * box.width, box.y + y * box.height)
+  }
+  const drag = async (locator, dx, dy) => {
+    const rect = await locator.boundingBox()
+    const x = rect.x + rect.width / 2,
+      y = rect.y + rect.height / 2
+    await page.mouse.move(x, y)
+    await page.mouse.down()
+    await page.mouse.move(x + dx, y + dy, { steps: 4 })
+    await page.mouse.up()
+  }
+  await find('#create').click()
+  await toggle()
+  assert.ok(await find('#adjustments').isHidden())
+  await find('[data-tool=text]').click()
+  await point(0.25, 0.25)
+  await input('font').selectOption('Meiryo')
+  await find('.font-tools button').first().click()
+  await find('#cancel').click()
+  await page.reload()
+  await find('#create').click()
+  assert.ok(await find('#adjustments').isHidden())
+  await toggle()
+  await find('[data-tool=text]').click()
+  await point(0.25, 0.25)
+  await find('.font-tools button').last().click()
+  assert.equal(await input('font').inputValue(), 'Meiryo')
+  assert.equal(await find('[name=font] option:not([hidden])').count(), 1)
+  await find('#cancel').click()
+  await find('[data-tool=pen]').click()
+  for (const [x, y] of [
+    [0.2, 0.2],
+    [0.6, 0.2],
+    [0.6, 0.6],
+    [0.2, 0.6],
+    [0.2, 0.2],
+  ])
+    await point(x, y)
+  assert.equal(await find('.layer').count(), 2)
+  await key('Control+t')
+  const originalRatio =
+    Number(await input('width').inputValue()) / Number(await input('height').inputValue())
+  await drag(find('#transformBox [data-dir=se]'), 36, 36)
+  assert.ok(+(await input('width').inputValue()) > 280)
+  assert.ok(
+    Math.abs(
+      Number(await input('width').inputValue()) -
+        Number(await input('height').inputValue()) * originalRatio,
+    ) < 1,
+  )
+  await drag(find('#transformBox [data-dir=rotate]'), 64, 24)
+  assert.ok(+(await input('angle').inputValue()) > 10)
+  await drag(find('#transformBox'), 20, 20)
+  await key('Enter')
+  await find('#transformArea').waitFor({ state: 'detached' })
+  await key('Control+t')
+  assert.ok(+(await input('width').inputValue()) > 280)
+  await key('Escape')
+  await find('#transformArea').waitFor({ state: 'detached' })
+  await panel('brightness/contrast')
+  await find('#cancel').click()
+  await panel('hue/saturation')
+  await find('.tone-body select').selectOption({ index: 5 })
+  await input('h').fill('45')
+  await apply()
+  await panel('levels')
+  await find('.tone-body select').selectOption({ index: 1 })
+  await input('outBlack').fill('60')
+  await input('mid').fill('1.25')
+  await apply()
+  const sample = () =>
+    find('#picture').evaluate((c) => Array.from(c.getContext('2d').getImageData(300, 300, 1, 1).data))
+  const before = await sample()
+  assert.ok(before[0] >= 60 && before[3] === 255)
+  const saved = await saveAs('tone.psd')
+  await find('#file').setInputFiles(saved)
+  await find('#filename', { hasText: 'tone.psd' }).waitFor()
+  assert.deepEqual(await sample(), before)
+  await find('.layer').first().dblclick()
+  await find('.tone-body select').selectOption({ index: 1 })
+  assert.equal(await input('outBlack').inputValue(), '60')
+  assert.equal(await input('mid').inputValue(), '1.25')
+  await find('#cancel').click()
+  await find('.layer').nth(1).dblclick()
+  await find('.tone-body select').selectOption({ index: 5 })
+  assert.equal(await input('h').inputValue(), '45')
+  await find('#cancel').click()
+  await key('Control+w')
+  for (let i = 0; i < 4; i++) await key('Control+z')
+  assert.equal(await find('.layer').count(), 1)
+  await key('Control+w')
+  await find('#start').waitFor()
+  console.log('Preferences, path closure, direct transform and editable color adjustments passed.')
+}
+
 const directory = await mkdtemp(join(tmpdir(), 'framecut-'))
 const app = await electron.launch({
   executablePath: resolve(process.argv[2]),
@@ -77,6 +184,7 @@ try {
   }
   const start = page.locator('#start')
   await start.waitFor()
+  await testEditing(page, saveAs)
   assert.equal(await page.locator('#filename').textContent(), '')
   assert.equal(await page.locator('.layer').count(), 0)
   assert.equal(await page.locator('#newWidth').inputValue(), '700')

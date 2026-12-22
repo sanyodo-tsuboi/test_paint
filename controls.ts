@@ -1,5 +1,5 @@
-import { el, picture } from './view'
-import { ctx, data } from './pixels'
+import { fontFavorites } from './preferences'
+import { el } from './view'
 type Control = [string, string, number | string | boolean, (number | string[] | string)?, number?, number?]
 export type Values = Record<string, string>
 export const settings = el<HTMLDialogElement>('settings')
@@ -8,6 +8,7 @@ export function ask(
   controls: Control[],
   accept: (values: Values) => void,
   preview?: (values: Values) => void,
+  direct = false,
 ) {
   const form = settings.querySelector('form')!
   const body = el('controls')
@@ -19,21 +20,6 @@ export function ask(
     const row = document.createElement('label')
     const name = document.createElement('span')
     name.textContent = label
-    if (kind === 'histogram') {
-      const histogram = document.createElement('canvas')
-      histogram.width = 256
-      histogram.height = 80
-      const freq = new Uint32Array(256)
-      const rgba = data(picture).data
-      for (let i = 0; i < rgba.length; i += 4)
-        if (rgba[i + 3]) freq[Math.round(rgba[i] * 0.299 + rgba[i + 1] * 0.587 + rgba[i + 2] * 0.114)]++
-      const peak = Math.log1p(Math.max(1, ...freq))
-      const g = ctx(histogram)
-      g.fillStyle = '#65e2c0'
-      freq.forEach((n, i) => g.fillRect(i, 80, 1, (-78 * Math.log1p(n)) / peak))
-      body.append(histogram)
-      continue
-    }
     const field = Array.isArray(kind)
       ? document.createElement('select')
       : kind === 'multiline'
@@ -46,7 +32,7 @@ export function ask(
     if (field instanceof HTMLInputElement) {
       field.type =
         typeof value === 'number'
-          ? preview && typeof kind === 'number' && key !== 'angle'
+          ? !direct && preview && typeof kind === 'number' && key !== 'angle'
             ? 'range'
             : 'number'
           : typeof value === 'boolean'
@@ -69,6 +55,7 @@ export function ask(
     field.required = typeof value !== 'boolean'
     row.append(name, field)
     body.append(row)
+    if (key === 'font' && field instanceof HTMLSelectElement) fontFavorites(field)
   }
   const values = () => Object.fromEntries(new FormData(form)) as Values
   const width = form.querySelector<HTMLInputElement>('[name=width]')
@@ -110,7 +97,10 @@ export function ask(
     settings.close()
   }
   settings.oncancel = restore
+  settings.classList.remove('tone')
   settings.classList.toggle('preview', !!preview)
-  settings.showModal()
+  settings.classList.toggle('direct', direct)
+  if (direct) settings.show()
+  else settings.showModal()
   form.querySelector('textarea')?.focus()
 }

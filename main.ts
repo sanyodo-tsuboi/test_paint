@@ -1,3 +1,6 @@
+import { editTone } from './tone'
+import { transformHandles } from './transform-ui'
+import { preference, rememberPreference } from './preferences'
 import { pdfFile, rasterFile, type Format } from './export'
 import { onCreate, start, hideStart, showStart } from './start'
 import { importPdf, pdfDialog } from './pdf'
@@ -52,6 +55,9 @@ import {
   FileText,
   ChevronLeft,
   ChevronRight,
+  Sun,
+  Palette,
+  ChartNoAxesColumn,
 } from 'lucide'
 import type { Layer, AdjustmentLayer, BezierKnot } from 'ag-psd'
 import sample from './sample.psd?inline'
@@ -83,6 +89,7 @@ import {
   border,
   combine,
   maskBounds,
+  alphaBounds,
   flood,
   type Surface,
   type Point,
@@ -123,6 +130,9 @@ createIcons({
     FileText,
     ChevronLeft,
     ChevronRight,
+    Sun,
+    Palette,
+    ChartNoAxesColumn,
   },
 })
 const tools = {
@@ -191,6 +201,8 @@ const box = el('box')
 const menu = el('menu')
 const help = document.querySelector('dialog')!
 const status = document.querySelector<HTMLElement>('[role=status]')!
+const adjustmentPanel = el('adjustments')
+adjustmentPanel.hidden = preference('adjustments') === 'off'
 const fields = ['x', 'y', 'w', 'h'] as const
 let undo: State[] = [],
   redo: State[] = []
@@ -623,7 +635,7 @@ function options() {
     command('パスを確定', 'finish')
     command('1点戻る', 'pop')
     command('取消', 'stop')
-    pane.append('クリックで点を追加・ドラッグで曲線')
+    pane.append('ドラッグで曲線 · 始点の○をクリックまたは Enter で閉じる')
   }
   if (tool === 'move') {
     command('自由変形', 'transform')
@@ -667,7 +679,7 @@ function paintOverlay() {
   g.strokeStyle = '#1985ff'
   g.fillStyle = '#fff'
   if (tool === 'pen' && pen.length) {
-    tracePath(g, pen, false)
+    tracePath(g, pen, editingPath)
     g.stroke()
     const size = 7 / view.scale
     for (const { points } of pen) {
@@ -682,6 +694,13 @@ function paintOverlay() {
         g.strokeRect(x, y, size, size)
       }
     }
+  }
+  if (tool === 'pen' && canClosePath()) {
+    g.beginPath()
+    g.arc(pen[0].points[2], pen[0].points[3], 8 / view.scale, 0, Math.PI * 2)
+    g.strokeStyle = '#65e2c0'
+    g.lineWidth = 2.5 / view.scale
+    g.stroke()
   }
   if (tool === 'lasso' && pathPoints.length) {
     g.beginPath()
@@ -795,6 +814,19 @@ function imagePoint(e: MouseEvent) {
     y: clamp((p.y - view.y) / view.scale, 0, state.frame.h - 0.0001),
   }
 }
+function canClosePath() {
+  return (
+    !editingPath &&
+    (pen.length >= 3 ||
+      (pen.length === 2 &&
+        pen.some(({ points: p }) => p[0] !== p[2] || p[1] !== p[3] || p[4] !== p[2] || p[5] !== p[3])))
+  )
+}
+function nearStart(p: Point) {
+  if (!canClosePath()) return false
+  const a = pen[0].points
+  return Math.hypot(p.x - a[2], p.y - a[3]) * view.scale <= 8
+}
 function penDown(p: Point) {
   for (let i = 0; i < pen.length; i++) {
     const points = pen[i].points
@@ -879,7 +911,12 @@ function beginEdit(e: PointerEvent, start: Point) {
   }
   if (tool === 'move' && (isBackground(layer) || layer.adjustment))
     return message('移動する画像レイヤーを選んでください。')
-  if (tool === 'pen') penDown(p)
+  if (tool === 'pen') {
+    if (nearStart(p)) {
+      anchor = 0
+      handleIndex = 2
+    } else penDown(p)
+  }
   if (tool === 'lasso') pathPoints = [p]
   if (tool === 'brush' || tool === 'erase') {
     if (layer.hidden) return message('レイヤーを表示してください。')
@@ -1001,11 +1038,19 @@ function freeTransform() {
   const layer = active()
   if (isBackground(layer) || layer.adjustment)
     return message('画像レイヤーを選択してください。背景は複製してから変形できます。')
-  const x = layer.left ?? 0,
-    y = layer.top ?? 0
-  const { width: w, height: h } = pixels(layer)
-  function changed(v: Values) {
-    const matrix = new DOMMatrix()
+  if (layer.hidden) return message('レイヤーを表示してから変形してください。')
+  // Fit ordinary painted layers to their visible pixels, ignoring transparent padding.
+  const image = pixels(layer)
+  const bounds =
+    layer.imageData && !layer.placedLayer && !layer.vectorMask && !layer.text
+      ? alphaBounds(layer.imageData)
+      : undefined
+  const x = (layer.left ?? 0) + (bounds?.x ?? 0),
+    y = (layer.top ?? 0) + (bounds?.y ?? 0)
+  const w = bounds?.w ?? image.width,
+    h = bounds?.h ?? image.height
+  function matrix(v: Values) {
+    return new DOMMatrix()
       .translate(+v.x + +v.width / 2, +v.y + +v.height / 2)
       .rotate(+v.angle)
       .scale(
@@ -1013,13 +1058,12 @@ function freeTransform() {
         ((v.vertical ? -1 : 1) * Number(v.height)) / h,
       )
       .translate(-x - w / 2, -y - h / 2)
-    return transform(layer, matrix, state.frame)
   }
   ask(
     '自由変形',
     [
-      ['x', 'X (px)', x, -32768, 32768],
-      ['y', 'Y (px)', y, -32768, 32768],
+      ['x', 'X (px)', x, -32768, 32768, 0.1],
+      ['y', 'Y (px)', y, -32768, 32768, 0.1],
       ['width', '幅 (px)', w, 1, 16384],
       ['height', '高さ (px)', h, 1, 16384],
       ['lock', '縦横比を固定', true],
@@ -1027,82 +1071,83 @@ function freeTransform() {
       ['horizontal', '左右反転', false],
       ['vertical', '上下反転', false],
     ],
-    (v) => commit(() => put(changed(v))),
     (v) => {
-      const layers = [...state.layers]
-      if (v.width) layers[state.active] = changed(v)
-      draw(layers, state.frame, picture)
+      const source =
+        bounds && (w !== image.width || h !== image.height)
+          ? {
+              ...layer,
+              left: x,
+              top: y,
+              right: x + w,
+              bottom: y + h,
+              imageData: ctx(image).getImageData(bounds.x, bounds.y, w, h),
+            }
+          : layer
+      commit(() => put(transform(source, matrix(v), state.frame)))
     },
+    (v) => {
+      if (!v.width) return draw(state.layers, state.frame, picture)
+      validateSize(+v.width, +v.height)
+      draw(state.layers, state.frame, picture, { layer, matrix: matrix(v) })
+    },
+    true,
   )
+  transformHandles()
 }
 function correction(kind: string, old?: AdjustmentLayer) {
-  const fields: Parameters<typeof ask>[1] = []
-  let title: string
-  let make: (v: Values) => AdjustmentLayer
-  if (kind === 'brightness/contrast') {
-    const previous = old?.type === kind ? old : undefined
-    title = '明るさ・コントラスト'
-    fields.push(
-      ['b', '明るさ', previous?.brightness ?? 0, -150, 150],
-      ['c', 'コントラスト', previous?.contrast ?? 0, -100, 100],
-    )
-    make = (v) => ({ type: 'brightness/contrast', brightness: +v.b, contrast: +v.c, useLegacy: true })
-  } else if (kind === 'hue/saturation') {
-    const previous = old?.type === kind ? old.master : undefined
-    title = '色相・彩度'
-    fields.push(
-      ['h', '色相', previous?.hue ?? 0, -180, 180],
-      ['s', '彩度', previous?.saturation ?? 0, -100, 100],
-      ['l', '明度', previous?.lightness ?? 0, -100, 100],
-    )
-    make = (v) => ({ type: 'hue/saturation', master: { hue: +v.h, saturation: +v.s, lightness: +v.l } })
-  } else {
-    const previous = old?.type === 'levels' ? old.channels?.[0] : undefined
-    title = 'レベル補正'
-    fields.push(
-      ['chart', '', 0, 'histogram'],
-      ['black', '黒レベル', previous?.shadowInput ?? 0, 0, 254],
-      ['mid', '中間調', previous?.midtoneInput ?? 1, 0.1, 9.99, 0.01],
-      ['white', '白レベル', previous?.highlightInput ?? 255, 1, 255],
-    )
-    make = (v) => {
-      if (+v.black >= +v.white) throw Error('黒レベルを白レベルより小さくしてください。')
-      return {
-        type: 'levels',
-        channels: [
-          {
-            shadowInput: +v.black,
-            highlightInput: +v.white,
-            midtoneInput: +v.mid,
-            shadowOutput: 0,
-            highlightOutput: 255,
-          },
-        ],
-      }
-    }
-  }
+  const title =
+    kind === 'levels' ? 'レベル補正' : kind === 'hue/saturation' ? '色相・彩度' : '明るさ・コントラスト'
   const base: Layer = old
     ? active()
     : state.selection
       ? addMask({ name: title }, selection())
       : { name: title }
-  function result(v: Values) {
-    return { ...base, adjustment: make(v) }
+  function applyValue(adjustment: AdjustmentLayer) {
+    commit(() => {
+      const next = { ...base, adjustment }
+      if (old) put(next)
+      else insert(next)
+    })
   }
-  ask(
-    title,
-    fields,
-    (v) =>
-      commit(() => {
-        if (old) put(result(v))
-        else insert(result(v))
-      }),
-    (v) => {
-      const layers = [...state.layers]
-      if (Object.keys(v).length) layers.splice(state.active + (old ? 0 : 1), old ? 1 : 0, result(v))
-      draw(layers, state.frame, picture)
-    },
-  )
+  function preview(adjustment?: AdjustmentLayer) {
+    const layers = [...state.layers]
+    if (adjustment) layers.splice(state.active + (old ? 0 : 1), old ? 1 : 0, { ...base, adjustment })
+    draw(layers, state.frame, picture)
+  }
+  if (kind === 'brightness/contrast') {
+    const previous = old?.type === kind ? old : undefined
+    const value = (v: Values): AdjustmentLayer => ({
+      type: 'brightness/contrast',
+      brightness: +v.b,
+      contrast: +v.c,
+      useLegacy: true,
+    })
+    ask(
+      title,
+      [
+        ['b', '明るさ', previous?.brightness ?? 0, -150, 150],
+        ['c', 'コントラスト', previous?.contrast ?? 0, -100, 100],
+      ],
+      (v) => applyValue(value(v)),
+      (v) => preview(v.b === undefined ? undefined : value(v)),
+    )
+    return
+  }
+  const initial =
+    old?.type === 'levels' || old?.type === 'hue/saturation'
+      ? old
+      : kind === 'levels'
+        ? { type: 'levels' as const }
+        : { type: 'hue/saturation' as const }
+  // Histogram reflects only layers below the adjustment being edited.
+  const below = state.active + (old ? 0 : 1)
+  const isolate = kind === 'levels' && below < state.layers.length
+  if (isolate) draw(state.layers.slice(0, below), state.frame, picture)
+  try {
+    editTone(initial, !!old, applyValue, preview)
+  } finally {
+    if (isolate) preview()
+  }
 }
 function layerAction(action: string) {
   const layer = active()
@@ -1326,6 +1371,7 @@ type Drag = {
   before: State
   last?: Point
   mode: string
+  closePath?: boolean
 }
 let drag: Drag | undefined
 
@@ -1356,6 +1402,7 @@ stage.onpointerdown = (e) => {
   stage.setPointerCapture(e.pointerId)
   drag = {
     id: e.pointerId,
+    closePath: dir === 'edit' && tool === 'pen' && anchor === 0 && handleIndex === 2 && canClosePath(),
     dir,
     startX: start.x,
     startY: start.y,
@@ -1368,6 +1415,12 @@ stage.onpointerdown = (e) => {
   if (dir === 'edit') paintOverlay()
 }
 stage.onpointermove = (e) => {
+  if (!drag && tool === 'pen') stage.style.cursor = nearStart(imagePoint(e)) ? 'pointer' : 'crosshair'
+  if (drag?.closePath && drag.id === e.pointerId) {
+    const p = pointer(e)
+    if (Math.hypot(p.x - drag.startX, p.y - drag.startY) < 4) return
+    drag.closePath = false
+  }
   if (!drag || e.pointerId !== drag.id) return
   if (drag.dir === 'edit') return continueEdit(drag, e)
   const { dir, startX, startY, before } = drag
@@ -1424,8 +1477,9 @@ stage.onpointermove = (e) => {
 
 stage.onpointerup = (e) => {
   if (!drag || drag.id !== e.pointerId) return
-  const { before, dir, mode } = drag
+  const { before, dir, mode, closePath } = drag
   drag = undefined
+  if (closePath) return finishPath()
   if (dir === 'pan' || (dir === 'edit' && tool === 'pen')) return
   if (dir === 'edit' && tool === 'lasso') {
     if (pathPoints.length < 3) {
@@ -1539,6 +1593,10 @@ const menus: Record<string, string[][]> = {
     ['reference', '動画と同じ範囲'],
     ['clear', '選択を解除', 'Esc'],
   ],
+  window: [
+    ['toggleAdjustments', '色調補正'],
+    ['panels', 'パネルを表示・非表示'],
+  ],
   view: [
     ['plus', '拡大', '+'],
     ['minus', '縮小', '−'],
@@ -1555,6 +1613,12 @@ function showMenu(button: HTMLElement) {
     item.dataset.act = act
     item.disabled = disabled(act)
     item.textContent = title
+    if (act === 'toggleAdjustments') {
+      const visible = !adjustmentPanel.hidden && !document.body.classList.contains('collapsed')
+      item.setAttribute('role', 'menuitemcheckbox')
+      item.setAttribute('aria-checked', String(visible))
+      if (visible) item.append(createElement(Check))
+    }
     if (key) {
       const hint = document.createElement('kbd')
       hint.textContent = key
@@ -1611,6 +1675,12 @@ function act(action: string) {
       ratio.value = '0'
       setTool('crop')
       select({ ...reference })
+      break
+    case 'toggleAdjustments':
+      adjustmentPanel.hidden = !adjustmentPanel.hidden && !document.body.classList.contains('collapsed')
+      document.body.classList.remove('collapsed')
+      rememberPreference('adjustments', adjustmentPanel.hidden ? 'off' : 'on')
+      if (!adjustmentPanel.hidden) adjustmentPanel.scrollIntoView({ block: 'nearest' })
       break
     case 'panels':
       document.body.classList.toggle('collapsed')
@@ -1870,7 +1940,7 @@ window.ondragleave = () => document.body.classList.remove('dragging')
 window.ondrop = (e) => {
   e.preventDefault()
   document.body.classList.remove('dragging')
-  if (!saving.open) enqueue(e.dataTransfer?.files)
+  if (!saving.open && !settings.open) enqueue(e.dataTransfer?.files)
 }
 el('backToEditor').onclick = hideStart
 onCreate((canvas, title, ppi) => {

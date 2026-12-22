@@ -1,4 +1,4 @@
-import type { AdjustmentLayer, Layer } from 'ag-psd'
+import type { AdjustmentLayer, Layer, PixelData } from 'ag-psd'
 import type { Rect } from './psd'
 export type Surface = HTMLCanvasElement
 export type Point = { x: number; y: number }
@@ -101,7 +101,11 @@ export function combine(a: Surface, b: Surface, mode: GlobalCompositeOperation) 
   return result
 }
 export function maskBounds(mask: Surface): Rect | undefined {
-  const { width: w, height: h, data: rgba } = data(mask)
+  return alphaBounds(data(mask))
+}
+export function alphaBounds(image: PixelData): Rect | undefined {
+  const { width: w, height: h, data: rgba } = image
+  if (rgba[3] && rgba[rgba.length - 1]) return { x: 0, y: 0, w, h }
   let x = w,
     y = h,
     r = -1,
@@ -171,10 +175,31 @@ export function flood(source: Surface, point: Point, tolerance: number, contiguo
   ctx(result).putImageData(output, 0, 0)
   return result
 }
+export const hueBands = ['reds', 'yellows', 'greens', 'cyans', 'blues', 'magentas'] as const
+function hueWeight(hue: number, band: { a: number; b: number; c: number; d: number }) {
+  const pos = (angle: number) => (angle - band.a + 360) % 360
+  const t = pos(hue),
+    b = pos(band.b),
+    c = pos(band.c),
+    d = pos(band.d)
+  if (t > d) return 0
+  if (t < b) return t / b
+  if (t <= c) return 1
+  return (d - t) / (d - c)
+}
 export function adjust(image: ImageData, adjustment: AdjustmentLayer) {
   const rgb = image.data
   if (adjustment.type === 'hue/saturation') {
-    const { hue = 0, saturation = 0, lightness = 0 } = adjustment.master ?? {}
+    const tint = adjustment.colorize
+    const base = (tint ? adjustment.colorization : adjustment.master) ?? {
+      hue: 0,
+      saturation: 0,
+      lightness: 0,
+    }
+    const bands = hueBands.flatMap((key) => {
+      const v = adjustment[key]
+      return v && (v.hue || v.saturation || v.lightness) ? [v] : []
+    })
     for (let i = 0; i < rgb.length; i += 4) {
       const r = rgb[i] / 255,
         g = rgb[i + 1] / 255,
@@ -183,30 +208,46 @@ export function adjust(image: ImageData, adjustment: AdjustmentLayer) {
         min = Math.min(r, g, b),
         d = max - min
       const h = d === 0 ? 0 : max === r ? (g - b) / d : max === g ? 2 + (b - r) / d : 4 + (r - g) / d
-      const l = (max + min) / 2
+      const l = tint ? r * 0.299 + g * 0.587 + b * 0.114 : (max + min) / 2
       const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1))
-      const amplitude = Math.min(1, s * (1 + saturation / 100)) * Math.min(l, 1 - l)
+      let { hue, saturation, lightness } = base
+      if (!tint && d && bands.length) {
+        for (const band of bands) {
+          const weight = hueWeight((h * 60 + 360) % 360, band)
+          hue += weight * band.hue
+          saturation += weight * band.saturation
+          lightness += weight * band.lightness
+        }
+      }
+      const amplitude =
+        Math.min(1, Math.max(0, tint ? saturation / 100 : s * (1 + saturation / 100))) * Math.min(l, 1 - l)
       for (let channel = 0; channel < 3; channel++) {
-        const k = (2 * h + hue / 30 + 12 - 4 * channel + 12) % 12
+        const k = ((tint ? 0 : 2 * h) + hue / 30 + 60 - 4 * channel) % 12
         const v = l - amplitude * Math.max(-1, Math.min(k - 3, 9 - k, 1))
         rgb[i + channel] = 255 * (v + ((lightness >= 0 ? 1 - v : v) * lightness) / 100)
       }
     }
   } else {
-    const map = new Uint8ClampedArray(256)
-    for (let n = 0; n < 256; n++) {
-      if (adjustment.type === 'brightness/contrast') {
-        const c = adjustment.contrast ?? 0
-        map[n] = ((n - 128) * (101 + c)) / (101 - c) + 128 + (adjustment.brightness ?? 0)
-      } else if (adjustment.type === 'levels') {
-        const v = adjustment.channels?.[0]
-        if (!v) return image
-        const range = Math.max(1, v.highlightInput - v.shadowInput)
-        const level = Math.min(1, Math.max(0, (n - v.shadowInput) / range))
-        map[n] = v.shadowOutput + (v.highlightOutput - v.shadowOutput) * level ** (1 / v.midtoneInput)
-      } else throw Error('未対応の調整レイヤーです。')
+    function level(n: number, index: number) {
+      if (adjustment.type !== 'levels') return n
+      const v = adjustment.channels?.[index]
+      if (!v) return n
+      const range = Math.max(1, v.highlightInput - v.shadowInput)
+      const fraction = Math.min(1, Math.max(0, (n - v.shadowInput) / range))
+      return v.shadowOutput + (v.highlightOutput - v.shadowOutput) * fraction ** (1 / v.midtoneInput)
     }
-    for (let i = 0; i < rgb.length; i += 4) for (let j = i; j < i + 3; j++) rgb[j] = map[rgb[j]]
+    const maps = [0, 1, 2].map((c) => {
+      const map = new Uint8ClampedArray(256)
+      for (let n = 0; n < 256; n++) {
+        if (adjustment.type === 'brightness/contrast') {
+          const contrast = adjustment.contrast ?? 0
+          map[n] = ((n - 128) * (101 + contrast)) / (101 - contrast) + 128 + (adjustment.brightness ?? 0)
+        } else if (adjustment.type === 'levels') map[n] = level(level(n, c + 1), 0)
+        else throw Error('未対応の調整レイヤーです。')
+      }
+      return map
+    })
+    for (let i = 0; i < rgb.length; i += 4) for (let c = 0; c < 3; c++) rgb[i + c] = maps[c][rgb[i + c]]
   }
   return image
 }

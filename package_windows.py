@@ -38,7 +38,7 @@ with ZipFile(archive) as runtime, ZipFile(output, 'w', ZIP_DEFLATED, compresslev
         target = 'Framecut.exe' if name == 'electron.exe' else name
         release.writestr(prefix + target, runtime.read(name))
     release.writestr(prefix + 'THIRD-PARTY-NOTICES.txt', '\n\n'.join(notices))
-    release.writestr(bundle + 'package.json', json.dumps(dict(name='framecut', productName='Framecut', version='0.4.0', main='desktop.cjs')))
+    release.writestr(bundle + 'package.json', json.dumps(dict(name='framecut', productName='Framecut', version='0.5.0', main='desktop.cjs')))
     for asset in ['desktop.cjs', 'preload.cjs', 'framecut.png']:
         release.write(root / asset, bundle + asset)
     release.write(root / 'dist/index.html', bundle + 'index.html')
