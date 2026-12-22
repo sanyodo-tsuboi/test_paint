@@ -11,10 +11,14 @@ expected = '911cf1d9f6f0af55971f53a3e316b5c22706eaba6c54095f976446932c3cfd82'
 if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
     raise SystemExit('Expected the official electron-v45.7.0-win32-x64.zip')
 notices = []
-for name in ['ag-psd', 'base64-js', 'pako', 'lucide']:
+for name in ['ag-psd', 'base64-js', 'pako', 'lucide', 'pdfjs-dist']:
     folder = root / 'node_modules' / name
     version = json.loads((folder / 'package.json').read_text())['version']
     notices.append(f'{name} {version}\n' + (folder / 'LICENSE').read_text())
+pdf = root / 'node_modules/pdfjs-dist'
+for assets in ['cmaps', 'standard_fonts', 'wasm']:
+    for license_file in sorted((pdf / assets).glob('LICENSE*')):
+        notices.append(f'{license_file.relative_to(pdf)}\n' + license_file.read_text())
 notices.extend([
     (root / 'node_modules/pako/lib/zlib/README').read_text(),
     'ag-psd/jpeg.ts Copyright 2011 notmasteryet, licensed under Apache-2.0',
@@ -34,7 +38,7 @@ with ZipFile(archive) as runtime, ZipFile(output, 'w', ZIP_DEFLATED, compresslev
         target = 'Framecut.exe' if name == 'electron.exe' else name
         release.writestr(prefix + target, runtime.read(name))
     release.writestr(prefix + 'THIRD-PARTY-NOTICES.txt', '\n\n'.join(notices))
-    release.writestr(bundle + 'package.json', json.dumps(dict(name='framecut', productName='Framecut', version='0.2.0', main='desktop.cjs')))
+    release.writestr(bundle + 'package.json', json.dumps(dict(name='framecut', productName='Framecut', version='0.3.0', main='desktop.cjs')))
     release.write(root / 'desktop.cjs', bundle + 'desktop.cjs')
     release.write(root / 'dist/index.html', bundle + 'index.html')
 with ZipFile(output) as built:

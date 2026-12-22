@@ -1,3 +1,5 @@
+import { onCreate, start, hideStart, showStart } from './start'
+import { importPdf, pdfDialog } from './pdf'
 import { repair, styleDialog } from './effects'
 import {
   createElement,
@@ -44,6 +46,11 @@ import {
   CircleDot,
   ArrowLeftRight,
   Contrast,
+  ArrowLeft,
+  SlidersHorizontal,
+  FileText,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide'
 import type { Layer, AdjustmentLayer, BezierKnot } from 'ag-psd'
 import sample from './sample.psd?inline'
@@ -65,6 +72,7 @@ import {
   pixels,
   ctx,
   surface,
+  validateSize,
   data,
   rectMask,
   layerFrom,
@@ -109,6 +117,11 @@ createIcons({
     ArrowDown,
     CircleDot,
     ArrowLeftRight,
+    ArrowLeft,
+    SlidersHorizontal,
+    FileText,
+    ChevronLeft,
+    ChevronRight,
   },
 })
 const tools = {
@@ -154,7 +167,7 @@ type State = {
 }
 type Tab = { doc: DocumentData; state: State; undo: State[]; redo: State[] }
 const tabs: Tab[] = []
-let tab: Tab
+let tab: Tab | undefined
 let maskMode = false
 let pen: BezierKnot[] = []
 let editingPath = false
@@ -198,6 +211,7 @@ function snapshot(s: State): State {
   return { ...s, layers: [...s.layers], selection: s.selection ? { ...s.selection } : undefined }
 }
 function switchTab(next: Tab) {
+  hideStart()
   if (tab) tab.state = state
   selectionMode = 'replace'
   tab = next
@@ -216,8 +230,12 @@ function switchTab(next: Tab) {
   view.fitted = true
   refresh()
 }
-function addTab(next: DocumentData, demo = false) {
-  const { width: w, height: h, imageResources } = next.psd
+function addTab(
+  next: DocumentData,
+  demo = false,
+  ppi = next.psd.imageResources?.resolutionInfo?.horizontalResolution ?? 72,
+) {
+  const { width: w, height: h } = next.psd
   const t: Tab = {
     doc: next,
     state: {
@@ -225,7 +243,7 @@ function addTab(next: DocumentData, demo = false) {
       layers: [...next.layers],
       active: next.layers.length - 1,
       selection: demo ? { ...reference } : undefined,
-      ppi: imageResources?.resolutionInfo?.horizontalResolution ?? 72,
+      ppi,
       dirty: false,
     },
     undo: [],
@@ -351,7 +369,7 @@ function restore(from: State[], to: State[]) {
   if (!prev) return
   to.push(state)
   state = prev
-  tab.state = state
+  if (tab) tab.state = state
   ratio.value = '0'
   view.fitted = true
   maskMode = false
@@ -874,9 +892,8 @@ function continueEdit(d: Drag, e: PointerEvent) {
 function sizeDialog(action: string) {
   const { w, h } = state.frame
   const canvas = action === 'canvas'
-  const create = action === 'new'
   ask(
-    create ? '新規作成' : canvas ? 'カンバスサイズ' : '画像解像度',
+    canvas ? 'カンバスサイズ' : '画像解像度',
     [
       ['width', '幅 (px)', w, 1, 16384],
       ['height', '高さ (px)', h, 1, 16384],
@@ -896,15 +913,7 @@ function sizeDialog(action: string) {
     (v) => {
       const width = Number(v.width),
         height = Number(v.height)
-      const blank = surface(width, height)
-      if (create) {
-        const next = fromImage(blank, '名称未設定.psd')
-        addTab(next)
-        state.ppi = Number(v.ppi)
-        setTool('brush')
-        refresh()
-        return
-      }
+      validateSize(width, height)
       commit(() => {
         const next = { x: 0, y: 0, w: width, h: height }
         if (canvas) {
@@ -1168,7 +1177,6 @@ function layerAction(action: string) {
     case 'editLayer':
       editLayer()
       break
-    case 'new':
     case 'canvas':
     case 'resize':
       sizeDialog(action)
@@ -1214,10 +1222,16 @@ function layerAction(action: string) {
       paintOverlay()
       break
     case 'closeTab':
-      if (!state.dirty || confirm('保存していない変更も閉じますか？')) {
+      if (tab && (!state.dirty || confirm('保存していない変更も閉じますか？'))) {
         tabs.splice(tabs.indexOf(tab), 1)
         if (tabs.length) switchTab(tabs[tabs.length - 1])
-        else addTab(load(demoBytes, '作業前.psd'), true)
+        else {
+          tab = undefined
+          undo.length = redo.length = 0
+          el('filename').textContent = ''
+          el('layerList').replaceChildren()
+          showStart(false)
+        }
       }
       break
   }
@@ -1521,17 +1535,22 @@ function showMenu(button: HTMLElement) {
 }
 
 function act(action: string) {
-  if (disabled(action) || drag) return
+  if (drag || (start.hidden && disabled(action))) return
   switch (action) {
     default:
       layerAction(action)
       break
+    case 'new':
+      showStart(!!tab)
+      break
     case 'open':
       file.click()
       break
-    case 'sample':
+    case 'sample': {
+      const demoBytes = Uint8Array.from(atob(sample.split(',')[1]), (c) => c.charCodeAt(0)).buffer
       addTab(load(demoBytes, '作業前.psd'), true)
       break
+    }
     case 'save':
       save()
       break
@@ -1595,7 +1614,15 @@ document.addEventListener('click', (e) => {
   }
 })
 document.addEventListener('keydown', (e) => {
-  if (settings.open || help.open || e.isComposing || menu.matches(':popover-open')) return
+  if (pdfDialog.open || settings.open || help.open || e.isComposing || menu.matches(':popover-open')) return
+  if (!start.hidden) {
+    if (e.key === 'Escape' && tab) hideStart()
+    if ((e.ctrlKey || e.metaKey) && ['o', 'n'].includes(e.key.toLowerCase())) {
+      e.preventDefault()
+      if (e.key.toLowerCase() === 'o') file.click()
+    }
+    return
+  }
   if (e.target instanceof HTMLInputElement && ['number', 'text'].includes(e.target.type)) {
     if (e.key === 'Enter') {
       e.preventDefault()
@@ -1745,10 +1772,16 @@ input('embed').onchange = async () => {
     message((e as Error).message)
   }
 }
-async function readFiles(files?: FileList | null) {
-  for (const source of Array.from(files ?? [])) {
+async function readFiles(files: File[]) {
+  for (const source of files) {
     try {
-      if (/\.(png|jpg|jpeg)$/i.test(source.name)) {
+      if (/\.pdf$/i.test(source.name) || source.type === 'application/pdf') {
+        const result = await importPdf(source)
+        if (result) {
+          addTab(fromImage(result.canvas, result.title), false, result.ppi)
+          setTool('move')
+        }
+      } else if (/\.(png|jpg|jpeg)$/i.test(source.name)) {
         const bitmap = await createImageBitmap(source)
         const c = surface(bitmap.width, bitmap.height)
         ctx(c).drawImage(bitmap, 0, 0)
@@ -1775,8 +1808,13 @@ window.onbeforeunload = (e) => {
     e.returnValue = true
   }
 }
+let pending = Promise.resolve()
+function enqueue(files?: FileList | null) {
+  const batch = Array.from(files ?? [])
+  pending = pending.then(() => readFiles(batch))
+}
 file.onchange = () => {
-  readFiles(file.files)
+  enqueue(file.files)
   file.value = ''
 }
 window.ondragover = (e) => {
@@ -1787,11 +1825,16 @@ window.ondragleave = () => document.body.classList.remove('dragging')
 window.ondrop = (e) => {
   e.preventDefault()
   document.body.classList.remove('dragging')
-  readFiles(e.dataTransfer?.files)
+  enqueue(e.dataTransfer?.files)
 }
-const demoBytes = Uint8Array.from(atob(sample.split(',')[1]), (c) => c.charCodeAt(0)).buffer
-addTab(load(demoBytes, '作業前.psd'), true)
+el('backToEditor').onclick = hideStart
+onCreate((canvas, title, ppi) => {
+  addTab(fromImage(canvas, title), false, ppi)
+  setTool('brush')
+})
+showStart(false)
 new ResizeObserver(() => {
+  if (!tab || !start.hidden) return
   thumbnail()
   updateView()
 }).observe(stage)

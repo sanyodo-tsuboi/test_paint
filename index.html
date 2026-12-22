@@ -5,13 +5,14 @@
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+      content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; font-src data: blob:; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
     />
     <title>Framecut — PSDエディター</title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/start.css" />
   </head>
-  <body>
+  <body class="starting">
     <header>
       <div class="brand">
         <span class="logo"><i data-lucide="crop"></i></span>Framecut
@@ -38,11 +39,73 @@
       <input type="file" id="embed" hidden accept=".jpg,.jpeg,.png" /><input
         type="file"
         multiple
-        accept=".psd,.png,.jpg,.jpeg"
+        accept=".psd,.pdf,.png,.jpg,.jpeg"
         hidden
         id="file"
       />
+      <div class="start-links">
+        <button data-act="sample"><i data-lucide="file-image"></i>サンプルを開く</button>
+        <button data-act="help"><i data-lucide="circle-help"></i>使い方</button>
+      </div>
     </header>
+    <section id="start">
+      <div class="new-layout">
+        <div class="new-title">
+          <h1>新規作成</h1>
+          <button type="button" id="backToEditor" hidden><i data-lucide="arrow-left"></i>編集に戻る</button>
+        </div>
+        <div class="presets">
+          <div id="categories" aria-label="プリセットの種類">
+            <button type="button" aria-pressed="true">すべて</button>
+            <button type="button" aria-pressed="false">画面</button>
+            <button type="button" aria-pressed="false">印刷</button>
+            <button type="button" aria-pressed="false">SNS</button>
+          </div>
+          <div id="presets"></div>
+          <button type="button" id="dropFiles" data-act="open">
+            <i data-lucide="folder-open"></i>
+            <span
+              ><strong>ファイルを開く</strong> またはここにドロップ<small>PSD・PDF・PNG・JPEG</small></span
+            >
+          </button>
+        </div>
+        <form id="createDocument" class="document-form">
+          <h2><i data-lucide="sliders-horizontal"></i>ドキュメント設定</h2>
+          <label>名前<input id="newName" type="text" required maxlength="120" value="名称未設定" /></label>
+          <div class="dimensions">
+            <label
+              >幅<span class="unit"
+                ><input id="newWidth" type="number" min="1" max="16384" required />px</span
+              ></label
+            >
+            <button type="button" id="swapSize" title="幅と高さを入れ替え">
+              <i data-lucide="arrow-left-right"></i>
+            </button>
+            <label
+              >高さ<span class="unit"
+                ><input id="newHeight" type="number" min="1" max="16384" required />px</span
+              ></label
+            >
+          </div>
+          <label
+            >解像度<span class="unit"
+              ><input type="number" id="newPpi" min="1" max="9600" required />ppi</span
+            ></label
+          >
+          <fieldset>
+            <legend>背景</legend>
+            <div class="swatches">
+              <label><input type="radio" name="background" value="white" checked /><i></i>白</label>
+              <label><input type="radio" name="background" value="black" /><i></i>黒</label>
+              <label><input type="radio" name="background" value="transparent" /><i></i>透明</label>
+            </div>
+          </fieldset>
+          <div id="newError" class="form-error" role="alert"></div>
+          <button class="primary" id="create" type="submit"><i data-lucide="plus"></i>作成</button>
+        </form>
+      </div>
+    </section>
+
     <div class="options">
       <div id="currentTool"></div>
       <span class="separator"></span>
@@ -177,7 +240,10 @@
         Framecut の使い方<span class="grow"></span
         ><button data-act="close" title="閉じる"><i data-lucide="x"></i></button>
       </h2>
-      <p>PSD・PNG・JPEG を開くかドロップします。複数の書類は上部のタブで切り替えられます。</p>
+      <p>
+        PSD・PDF・PNG・JPEG を開くかドロップします。複数の書類は上部のタブで切り替えられます。PDF
+        はページと解像度を指定し、画像レイヤーに変換します。
+      </p>
       <p>
         M 長方形・楕円 / L なげなわ / W 自動選択。Shift で追加、Alt で削除。C で枠を調整し、Enter
         で切り抜きます。Esc で解除します。
@@ -208,6 +274,35 @@
         <div class="dialog-actions">
           <button type="button" id="cancel">キャンセル</button
           ><button type="submit" class="primary">適用</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="pdfImport" aria-labelledby="pdfTitle">
+      <form method="dialog" id="pdfForm" class="document-form">
+        <h2 id="pdfTitle"><i data-lucide="file-text"></i>PDF を開く</h2>
+        <div id="pdfName"></div>
+        <div id="pdfPreview"></div>
+        <div class="pages">
+          <button type="button" id="previousPage" title="前のページ">
+            <i data-lucide="chevron-left"></i>
+          </button>
+          <input type="number" id="pageNumber" aria-label="ページ" required min="1" value="1" />
+          <span id="pageCount"></span>
+          <button type="button" id="nextPage" title="次のページ">
+            <i data-lucide="chevron-right"></i>
+          </button>
+        </div>
+        <label
+          >解像度<span class="unit"
+            ><input id="pdfPpi" type="number" min="1" max="9600" value="150" required />ppi</span
+          ></label
+        >
+        <output id="pdfSize"></output>
+        <p>選択したページを1枚の画像レイヤーとして読み込みます。</p>
+        <div id="pdfError" class="form-error" role="alert"></div>
+        <div class="dialog-actions">
+          <button id="pdfCancel" type="button">キャンセル</button>
+          <button class="primary" id="pdfConfirm" type="submit">開く</button>
         </div>
       </form>
     </dialog>

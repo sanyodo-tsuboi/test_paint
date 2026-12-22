@@ -3,9 +3,12 @@ import type { Rect } from './psd'
 export type Surface = HTMLCanvasElement
 export type Point = { x: number; y: number }
 
-export function surface(w: number, h: number) {
+export function validateSize(w: number, h: number) {
   if (!Number.isFinite(w * h) || w < 1 || h < 1 || w > 16384 || h > 16384 || w * h > 25_000_000)
     throw Error('サイズは各辺 1〜16,384 px、合計 2,500 万画素以内にしてください。')
+}
+export function surface(w: number, h: number) {
+  validateSize(w, h)
   const c = document.createElement('canvas')
   c.width = w
   c.height = h
