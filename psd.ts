@@ -38,6 +38,12 @@ export function isBackground(l: Layer) {
     !l.vectorMask && (l.nameSource === 'bgnd' || (!!l.protected?.position && !!l.transparencyProtected))
   )
 }
+export function* walk(layers: Layer[]): Generator<Layer> {
+  for (const layer of layers) {
+    yield layer
+    if (layer.children) yield* walk(layer.children)
+  }
+}
 export function load(bytes: ArrayBuffer, name: string): DocumentData {
   const header = new DataView(bytes)
   if (bytes.byteLength < 26 || header.getUint32(0) !== 0x38425053 || header.getUint16(4) !== 1)
@@ -49,25 +55,23 @@ export function load(bytes: ArrayBuffer, name: string): DocumentData {
   const layers: Layer[] = psd.children?.length
     ? psd.children
     : [{ name: '背景', left: 0, top: 0, imageData: psd.imageData, nameSource: 'bgnd' }]
-  for (const l of layers) {
+  for (const l of walk(layers)) {
     const complexStyle =
       l.effects &&
       Object.keys(l.effects).some((k) => !['disabled', 'scale', 'stroke', 'dropShadow'].includes(k))
     const smart = l.placedLayer
     if (
-      l.children ||
       complexStyle ||
-      l.clipping ||
       (smart &&
         (smart.external || smart.filter || !psd.linkedFiles?.some((f) => f.id === smart.id && f.data))) ||
       l.realMask ||
       l.mask?.positionRelativeToLayer ||
-      (l.blendMode && !(l.blendMode in modes)) ||
+      (l.blendMode && !(l.blendMode in modes) && !(l.children && l.blendMode === 'pass through')) ||
       (l.vectorMask && !l.vectorFill) ||
       (l.vectorFill && !l.imageData) ||
       (l.adjustment && !['brightness/contrast', 'hue/saturation', 'levels'].includes(l.adjustment.type))
     )
-      throw Error('グループ、外部リンク、複雑な効果など未対応のレイヤーがあります。')
+      throw Error('外部リンク、複雑な効果など未対応のレイヤーがあります。')
   }
   return { name, psd, layers }
 }
@@ -83,17 +87,59 @@ export function draw(
   layers: Layer[],
   frame: Rect,
   canvas: Surface,
-  preview?: { layer: Layer; matrix: DOMMatrix },
+  preview?: { layers: Set<Layer>; matrix: DOMMatrix },
 ) {
   canvas.width = frame.w
   canvas.height = frame.h
-  const g = ctx(canvas)
-  for (const layer of layers) {
-    if (layer.hidden) continue
+  paintStack(layers, canvas)
+  function paintStack(stack: Layer[], target: Surface) {
+    for (let i = 0; i < stack.length; i++) {
+      const layer = stack[i]
+      let end = i + 1
+      while (end < stack.length && stack[end].clipping) end++
+      if (!layer.hidden) {
+        const clipped = end > i + 1
+        if (
+          !clipped &&
+          !preview?.layers.has(layer) &&
+          layer.children &&
+          layer.blendMode === 'pass through' &&
+          !layer.mask &&
+          !layer.effects &&
+          (layer.opacity ?? 1) === 1
+        ) {
+          paintStack(layer.children, target)
+        } else if (clipped) {
+          // Use the base layer's alpha just once, including on antialiased edges.
+          const group = surface(frame.w, frame.h)
+          paintLayer(layer, group, false, true)
+          for (let j = i + 1; j < end; j++) if (!stack[j].hidden) paintLayer(stack[j], group, true)
+          const g = ctx(target)
+          g.save()
+          g.globalAlpha = layer.opacity ?? 1
+          g.globalCompositeOperation = blend(layer)
+          g.drawImage(group, 0, 0)
+          g.restore()
+        } else paintLayer(layer, target)
+      }
+      i = end - 1
+    }
+  }
+  function blend(layer: Layer): GlobalCompositeOperation {
+    return layer.blendMode && layer.blendMode !== 'normal' && layer.blendMode !== 'pass through'
+      ? (layer.blendMode.replaceAll(' ', '-') as GlobalCompositeOperation)
+      : 'source-over'
+  }
+  function paintLayer(layer: Layer, canvas: Surface, clip = false, base = false) {
+    const g = ctx(canvas)
     let x = layer.left ?? 0,
       y = layer.top ?? 0
     let image = pixels(layer)
-    if (layer.adjustment) {
+    if (layer.children) {
+      x = y = 0
+      image = surface(frame.w, frame.h)
+      paintStack(layer.children, image)
+    } else if (layer.adjustment) {
       x = y = 0
       image = surface(frame.w, frame.h)
       ctx(image).putImageData(adjust(data(canvas), layer.adjustment), 0, 0)
@@ -113,18 +159,15 @@ export function draw(
       x -= result.pad
       y -= result.pad
     }
-    g.globalAlpha = (layer.opacity ?? 1) * (layer.fillOpacity ?? 1)
-    g.globalCompositeOperation = layer.adjustment
-      ? 'source-atop'
-      : layer.blendMode && layer.blendMode !== 'normal'
-        ? (layer.blendMode.replaceAll(' ', '-') as GlobalCompositeOperation)
-        : 'source-over'
-    if (preview?.layer === layer) g.setTransform(preview.matrix)
+    g.globalAlpha = (base ? 1 : (layer.opacity ?? 1)) * (layer.fillOpacity ?? 1)
+    g.globalCompositeOperation =
+      clip || layer.adjustment ? 'source-atop' : base ? 'source-over' : blend(layer)
+    if (preview?.layers.has(layer)) g.setTransform(preview.matrix)
     g.drawImage(image, x, y)
-    if (preview?.layer === layer) g.resetTransform()
+    if (preview?.layers.has(layer)) g.resetTransform()
+    g.globalAlpha = 1
+    g.globalCompositeOperation = 'source-over'
   }
-  g.globalAlpha = 1
-  g.globalCompositeOperation = 'source-over'
 }
 
 function shifted(value: number, delta: number, oldSize: number, size: number) {
@@ -147,8 +190,9 @@ function adjustPlaced(layer: Layer, matrix: DOMMatrix) {
   }
 }
 export function move(layer: Layer, dx: number, dy: number, frame: Rect, old = frame): Layer {
-  const { imageData, mask, ...meta } = layer
+  const { imageData, mask, children, ...meta } = layer
   const next: Layer = { ...structuredClone(meta), imageData }
+  if (children) next.children = children.map((l) => move(l, dx, dy, frame, old))
   next.left = (layer.left ?? 0) + dx
   next.top = (layer.top ?? 0) + dy
   next.right = next.left + (imageData?.width ?? 0)
@@ -215,8 +259,9 @@ export function reframe(layers: Layer[], old: Rect, frame: Rect) {
 }
 
 export function transform(layer: Layer, matrix: DOMMatrix, frame: Rect): Layer {
-  const { imageData, mask, ...meta } = layer
+  const { imageData, mask, children, ...meta } = layer
   const next = structuredClone(meta) as Layer
+  if (children) next.children = children.map((l) => transform(l, matrix, frame))
   function resample(source: Layer) {
     const img = pixels(source)
     const x = source.left ?? 0,
@@ -265,12 +310,18 @@ export function transform(layer: Layer, matrix: DOMMatrix, frame: Rect): Layer {
 
 export function encode(doc: DocumentData, layers: Layer[], canvas: Surface, ppi: number, cmyk = false) {
   const { iccProfile, resolutionInfo } = doc.psd.imageResources ?? {}
-  const children = layers.map((layer) => {
-    const { imageData, mask, ...metadata } = layer
-    return { ...structuredClone(metadata), imageData, mask: mask ? { ...mask } : undefined }
-  })
+  function prepare(layer: Layer): Layer {
+    const { imageData, mask, children, ...metadata } = layer
+    return {
+      ...structuredClone(metadata),
+      children: children?.map(prepare),
+      imageData,
+      mask: mask ? { ...mask } : undefined,
+    }
+  }
+  const children = layers.map(prepare)
   const linkedFiles = doc.psd.linkedFiles?.filter((file) =>
-    layers.some((layer) => layer.placedLayer?.id === file.id),
+    Array.from(walk(layers)).some((layer) => layer.placedLayer?.id === file.id),
   )
   return writePsd(
     {

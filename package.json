@@ -9,6 +9,7 @@
   "dependencies": {
     "ag-psd": "34.2.6",
     "lucide": "1.92.0",
+    "paper": "0.12.18",
     "pdfjs-dist": "6.5.438"
   },
   "devDependencies": {

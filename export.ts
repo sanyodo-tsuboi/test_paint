@@ -33,11 +33,11 @@ async function pdfImage(canvas: Surface) {
   }
 }
 
-// Single-page PDF 1.6 with one lossless RGB image. UserUnit handles pages over 14,400 pt.
-export async function pdfFile(canvas: Surface, ppi: number) {
+// Single-page PDF 1.6 with one RGB image. UserUnit handles pages over 14,400 pt.
+export async function pdfFile(canvas: Surface, ppi: number, jpeg?: Blob) {
   const { width, height } = canvas
   if (!Number.isFinite(ppi) || ppi <= 0) throw Error('解像度を確認してください。')
-  const image = await pdfImage(canvas)
+  const image = jpeg ?? (await pdfImage(canvas))
   const unit = Math.max(1, Math.ceil((Math.max(width, height) * 72) / ppi / 14400))
   const w = ((width * 72) / ppi / unit).toFixed(6)
   const h = ((height * 72) / ppi / unit).toFixed(6)
@@ -72,7 +72,9 @@ export async function pdfFile(canvas: Surface, ppi: number) {
       width +
       ' /Height ' +
       height +
-      ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ' +
+      ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /' +
+      (jpeg ? 'DCTDecode' : 'FlateDecode') +
+      ' /Length ' +
       image.size +
       ' >>\nstream\n',
     image,
@@ -88,9 +90,9 @@ export async function pdfFile(canvas: Surface, ppi: number) {
   return new Blob(parts, { type: 'application/pdf' })
 }
 
-export async function rasterFile(canvas: Surface, format: 'jpg' | 'png', quality: number) {
+export async function rasterFile(canvas: Surface, format: 'jpg' | 'png', quality: number, opaque = false) {
   let out = canvas
-  if (format === 'jpg') {
+  if (format === 'jpg' && !opaque) {
     out = surface(canvas.width, canvas.height)
     const g = ctx(out)
     g.fillStyle = 'white'

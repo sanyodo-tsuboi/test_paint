@@ -52,6 +52,8 @@ const buttons = presets.map((preset) => {
     ppi.valueAsNumber = preset.ppi
     updatePreset()
   }
+  button.ondblclick = () => form.requestSubmit()
+  button.title = 'ダブルクリックでこのサイズを作成'
   el('presets').append(button)
   return button
 })

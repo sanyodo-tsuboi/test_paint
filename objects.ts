@@ -1,4 +1,4 @@
-import type { Layer, BezierKnot } from 'ag-psd'
+import type { Layer, BezierKnot, BezierPath } from 'ag-psd'
 import { surface, ctx, layerFrom, maskBounds, type Point } from './pixels'
 import { ask } from './controls'
 import type { Rect } from './psd'
@@ -83,9 +83,14 @@ export function textEditor(p: Point, color: string, onSave: (l: Layer) => void, 
   )
 }
 
-export function tracePath(g: CanvasRenderingContext2D, knots: BezierKnot[], close: boolean) {
+export function tracePath(
+  g: CanvasRenderingContext2D,
+  knots: BezierKnot[],
+  close: boolean,
+  append = false,
+) {
   const first = knots[0].points
-  g.beginPath()
+  if (!append) g.beginPath()
   g.moveTo(first[2], first[3])
   for (let i = 1; i < knots.length + (close ? 1 : 0); i++) {
     const prev = knots[i - 1].points
@@ -95,9 +100,16 @@ export function tracePath(g: CanvasRenderingContext2D, knots: BezierKnot[], clos
   if (close) g.closePath()
 }
 export function pathShape(knots: BezierKnot[], frame: Rect, color: string): Layer {
+  return compoundShape(
+    [{ open: false, operation: 'combine', fillRule: 'even-odd', knots: structuredClone(knots) }],
+    frame,
+    color,
+  )
+}
+export function compoundShape(paths: BezierPath[], frame: Rect, color: string): Layer {
   const c = surface(frame.w, frame.h),
     g = ctx(c)
-  tracePath(g, knots, true)
+  paths.forEach((p, i) => tracePath(g, p.knots, true, i > 0))
   g.fillStyle = color
   g.fill('evenodd')
   const bounds = maskBounds(c)
@@ -109,7 +121,7 @@ export function pathShape(knots: BezierKnot[], frame: Rect, color: string): Laye
     ...layerFrom(result, 'シェイプ', x, y),
     vectorFill: { type: 'color', color: rgb(color) },
     vectorMask: {
-      paths: [{ open: false, operation: 'combine', fillRule: 'even-odd', knots: structuredClone(knots) }],
+      paths,
     },
   }
 }

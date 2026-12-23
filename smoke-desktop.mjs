@@ -134,6 +134,148 @@ async function testEditing(page, saveAs) {
   console.log('Preferences, path closure, direct transform and editable color adjustments passed.')
 }
 
+async function testLayers(page, saveAs, app, directory) {
+  const find = (selector) => page.locator(selector)
+  const key = (name) => page.keyboard.press(name)
+  async function menu(name, action) {
+    await find('[data-menu=' + name + ']').click()
+    await find('#menu [data-act=' + action + ']').click()
+  }
+  await key('Control+n')
+  await page.locator('#presets button', { hasText: '600 × 600' }).dblclick()
+  assert.equal(await find('#size').textContent(), '600 × 600 px')
+  await find('[data-tool=pen]').click()
+  async function square(a, b, color) {
+    await find('#color').evaluate((input, value) => (input.value = value), color)
+    const box = await find('#picture').boundingBox()
+    for (const [x, y] of [
+      [a, a],
+      [a, b],
+      [b, b],
+      [b, a],
+      [a, a],
+    ])
+      await page.mouse.click(box.x + x * box.width, box.y + y * box.height)
+  }
+  const pixels = () =>
+    find('#picture').evaluate((c) =>
+      [120, 300, 480].map((p) => Array.from(c.getContext('2d').getImageData(p, p, 1, 1).data)),
+    )
+  const coverage = async () => (await pixels()).map((p) => Number(p[3] > 0))
+  async function roundtrip(name) {
+    const saved = await saveAs(name)
+    await find('#file').setInputFiles(saved)
+    await page.locator('#filename', { hasText: name }).waitFor()
+  }
+  await square(0.1, 0.6, '#ff0000')
+  await square(0.4, 0.9, '#0000ff')
+  await find('.layer')
+    .nth(1)
+    .click({ modifiers: ['Control'] })
+  assert.equal(await find('.layer.active').count(), 2)
+  await find('#opacity').fill('50')
+  await find('#opacity').press('Tab')
+  const faded = await pixels()
+  for (const i of [0, 2]) assert.ok(Math.abs(faded[i][3] - 128) <= 1)
+  await key('Control+z')
+  await key('Control+t')
+  await find('#controls [name=width]').fill('240')
+  await find('#settings [type=submit]').click()
+  assert.equal((await coverage())[2], 0)
+  await key('Control+z')
+  await key('Control+g')
+  assert.equal(await find('.group-row').count(), 1)
+  await roundtrip('group.psd')
+  assert.equal(await find('.group-row').count(), 1)
+  await key('Control+Shift+g')
+  assert.equal(await find('.layer.active').count(), 2)
+  await key('Control+c')
+  await key('Control+v')
+  assert.equal(await find('.layer').count(), 5)
+  await key('Control+z')
+  await find('.layer').first().click()
+  await find('.layer')
+    .nth(1)
+    .click({ modifiers: ['Shift'] })
+  assert.equal(await find('.layer.active').count(), 2)
+  await menu('layer', 'geometry')
+  await find('[data-act=left]').click()
+  assert.deepEqual(await coverage(), [1, 1, 0])
+  await key('Control+z')
+  for (const [op, expected] of [
+    ['combine', [1, 1, 1]],
+    ['subtract', [1, 0, 0]],
+    ['intersect', [0, 1, 0]],
+    ['exclude', [1, 0, 1]],
+  ]) {
+    if (!(await find('#geometryPanel').isVisible())) await menu('layer', 'geometry')
+    await find('[data-act=' + op + ']').click()
+    assert.equal(await find('.layer').count(), 2)
+    assert.deepEqual(await coverage(), expected)
+    await key('Control+z')
+  }
+  await key('Escape')
+  await find('.layer').first().click()
+  await key('Control+Alt+g')
+  const clipped = [
+    [255, 0, 0, 255],
+    [0, 0, 255, 255],
+    [0, 0, 0, 0],
+  ]
+  assert.deepEqual(await pixels(), clipped)
+  await roundtrip('mask.psd')
+  assert.deepEqual(await pixels(), clipped)
+  await key('Control+e')
+  assert.equal(await find('.layer').count(), 2)
+  assert.deepEqual(await pixels(), clipped)
+  await key('Control+z')
+  console.log(
+    'Preset double-click, grouping, copy, alignment, vector operations, clipping and merge passed.',
+  )
+  for (const ext of ['jpg', 'png', 'pdf']) {
+    const saved = join(directory, 'preview.' + ext)
+    await menu('file', 'export')
+    await find('#exportFormat').selectOption(ext)
+    await find('#exportZoom').click()
+    await find('#exportWidth').fill('300')
+    assert.equal(await find('#exportHeight').inputValue(), '300')
+    if (ext === 'pdf') await find('#exportCompression').selectOption('jpeg')
+    if (ext !== 'png') await find('#exportQuality').fill('80')
+    if (ext === 'jpg') {
+      await find('#exportLimit').fill('1')
+      await find('#exportError:not(:empty)').waitFor()
+      assert.ok(await find('#exportSubmit').isDisabled())
+      await find('#exportLimit').fill('10')
+    }
+    await find('#exportSubmit:enabled').waitFor()
+    const amount = await find('#exportBytes').getAttribute('title')
+    await app.evaluate(({ session }, path) => {
+      globalThis.exportResult = new Promise((resolve) => {
+        const timer = setTimeout(() => resolve('timeout'), 30000)
+        session.defaultSession.once('will-download', (_event, item) => {
+          item.setSavePath(path)
+          item.once('done', (_e, result) => {
+            clearTimeout(timer)
+            resolve(result)
+          })
+        })
+      })
+    }, saved)
+    await find('#exportSubmit').click()
+    assert.equal(await app.evaluate(() => globalThis.exportResult), 'completed')
+    const bytes = await readFile(saved)
+    assert.equal(bytes.length, Number(amount.replace(/\D/g, '')))
+    if (ext === 'png') {
+      assert.equal(bytes.readUInt32BE(0), 0x89504e47)
+      assert.equal(bytes.readUInt32BE(16), 300)
+    } else if (ext === 'jpg') {
+      assert.equal(bytes.readUInt16BE(0), 0xffd8)
+      assert.ok(bytes.length <= 10000)
+    } else assert.ok(bytes.includes('/DCTDecode'))
+  }
+  console.log('JPG, PNG and PDF export previews match actual file sizes.')
+}
+
 const directory = await mkdtemp(join(tmpdir(), 'framecut-'))
 const app = await electron.launch({
   executablePath: resolve(process.argv[2]),
@@ -301,6 +443,7 @@ try {
   await page.locator('.layer button').first().click()
   assert.deepEqual(await sample(150), [255, 255, 255, 255])
   console.log('Desktop launch, crop, PSD export, reopen and layer visibility passed.')
+  await testLayers(page, saveAs, app, directory)
 } finally {
   await app.evaluate(({ app }) => app.exit(0)).catch(() => {})
 }

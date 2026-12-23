@@ -15,6 +15,7 @@ for name in ['ag-psd', 'base64-js', 'pako', 'lucide', 'pdfjs-dist']:
     folder = root / 'node_modules' / name
     version = json.loads((folder / 'package.json').read_text())['version']
     notices.append(f'{name} {version}\n' + (folder / 'LICENSE').read_text())
+notices.append('Paper.js 0.12.18\n' + (root / 'node_modules/paper/LICENSE.txt').read_text())
 pdf = root / 'node_modules/pdfjs-dist'
 for assets in ['cmaps', 'standard_fonts', 'wasm']:
     for license_file in sorted((pdf / assets).glob('LICENSE*')):
@@ -38,7 +39,7 @@ with ZipFile(archive) as runtime, ZipFile(output, 'w', ZIP_DEFLATED, compresslev
         target = 'Framecut.exe' if name == 'electron.exe' else name
         release.writestr(prefix + target, runtime.read(name))
     release.writestr(prefix + 'THIRD-PARTY-NOTICES.txt', '\n\n'.join(notices))
-    release.writestr(bundle + 'package.json', json.dumps(dict(name='framecut', productName='Framecut', version='0.5.0', main='desktop.cjs')))
+    release.writestr(bundle + 'package.json', json.dumps(dict(name='framecut', productName='Framecut', version='0.6.0', main='desktop.cjs')))
     for asset in ['desktop.cjs', 'preload.cjs', 'framecut.png']:
         release.write(root / asset, bundle + asset)
     release.write(root / 'dist/index.html', bundle + 'index.html')

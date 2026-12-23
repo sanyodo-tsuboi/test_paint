@@ -12,6 +12,7 @@
     <link rel="stylesheet" href="/style.css" />
     <link rel="stylesheet" href="/start.css" />
     <link rel="stylesheet" href="/editing.css" />
+    <link rel="stylesheet" href="/layers.css" />
   </head>
   <body class="starting">
     <header>
@@ -238,13 +239,18 @@
           </div>
         </section>
         <section class="layers">
-          <h2><i data-lucide="layers"></i>レイヤー<span class="grow"></span><span id="count"></span></h2>
+          <h2>
+            <i data-lucide="layers"></i>レイヤー<span class="grow"></span><span id="count"></span
+            ><button data-act="geometry" title="整列・パスファインダー"><i data-lucide="group"></i></button>
+          </h2>
           <div class="mix">
             <select id="blend" title="描画モード"></select
             ><label>不透明度 <input type="number" min="0" max="100" id="opacity" /> %</label>
           </div>
           <div id="layerList"></div>
           <div class="layer-actions">
+            <button data-act="group" title="グループ化 (Ctrl+G)"><i data-lucide="folder"></i></button>
+            <button data-act="merge" title="レイヤーを結合 (Ctrl+E)"><i data-lucide="layers-2"></i></button>
             <button data-act="newLayer" title="新規レイヤー"><i data-lucide="square-plus"></i></button>
             <button data-act="duplicate" title="複製 (Ctrl+J)"><i data-lucide="copy"></i></button>
             <button data-act="mask" title="レイヤーマスクを追加・削除">
@@ -257,6 +263,72 @@
         </section>
       </aside>
     </main>
+    <div popover id="geometryPanel">
+      <h2>
+        整列<span class="grow"></span
+        ><button popovertarget="geometryPanel" popovertargetaction="hide" title="閉じる">
+          <i data-lucide="x"></i>
+        </button>
+      </h2>
+      <label
+        >基準<select id="alignTo">
+          <option value="layers">選択レイヤー</option>
+          <option value="canvas">カンバス</option>
+          <option value="selection">選択範囲</option>
+        </select></label
+      >
+      <div class="align-tools">
+        <button data-act="left" aria-label="左端揃え" title="左端揃え">
+          <i data-lucide="align-horizontal-justify-start"></i>
+        </button>
+        <button data-act="center" aria-label="水平方向中央揃え" title="水平方向中央揃え">
+          <i data-lucide="align-horizontal-justify-center"></i>
+        </button>
+        <button data-act="right" aria-label="右端揃え" title="右端揃え">
+          <i data-lucide="align-horizontal-justify-end"></i>
+        </button>
+        <button data-act="top" aria-label="上端揃え" title="上端揃え">
+          <i data-lucide="align-vertical-justify-start"></i>
+        </button>
+        <button data-act="middle" aria-label="垂直方向中央揃え" title="垂直方向中央揃え">
+          <i data-lucide="align-vertical-justify-center"></i>
+        </button>
+        <button data-act="bottom" aria-label="下端揃え" title="下端揃え">
+          <i data-lucide="align-vertical-justify-end"></i>
+        </button>
+        <button data-act="distributeX" aria-label="水平方向に分布" title="水平方向に分布">
+          <i data-lucide="align-horizontal-distribute-center"></i>
+        </button>
+        <button data-act="distributeY" aria-label="垂直方向に分布" title="垂直方向に分布">
+          <i data-lucide="align-vertical-distribute-center"></i>
+        </button>
+      </div>
+      <h2>パスファインダー</h2>
+      <div class="path-tools">
+        <button data-act="combine" title="合体">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 2H15V15H2Z M9 9H22V22H9Z" fill="none" stroke="currentColor" stroke-width="1" />
+            <path d="M2 2H15V9H22V22H9V15H2Z" fill="currentColor" fill-rule="evenodd" /></svg
+          >合体</button
+        ><button data-act="subtract" title="前面を削除">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 2H15V15H2Z M9 9H22V22H9Z" fill="none" stroke="currentColor" stroke-width="1" />
+            <path d="M2 2H15V9H9V15H2Z" fill="currentColor" fill-rule="evenodd" /></svg
+          >前面を削除</button
+        ><button data-act="intersect" title="交差">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 2H15V15H2Z M9 9H22V22H9Z" fill="none" stroke="currentColor" stroke-width="1" />
+            <path d="M9 9H15V15H9Z" fill="currentColor" fill-rule="evenodd" /></svg
+          >交差</button
+        ><button data-act="exclude" title="中マド">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 2H15V15H2Z M9 9H22V22H9Z" fill="none" stroke="currentColor" stroke-width="1" />
+            <path d="M2 2H15V15H2Z M9 9H22V22H9Z" fill="currentColor" fill-rule="evenodd" /></svg
+          >中マド
+        </button>
+      </div>
+      <p>Ctrl または Shift で、閉じた単色シェイプを2つ以上選択してください。</p>
+    </div>
     <div id="menu" popover></div>
     <dialog>
       <h2>
@@ -281,6 +353,17 @@
         で閉じて確定します。始点の移動はドラッグします。文字やパス、調整レイヤーは一覧のダブルクリックで再編集できます。
       </p>
       <p>
+        レイヤーを Ctrl で複数選択、Shift で範囲選択。Ctrl+G でグループ化、Ctrl+Shift+G で解除、 Ctrl+Alt+G
+        でクリッピングマスクの作成・解除、Ctrl+E で結合します。Ctrl+C / Ctrl+V
+        で別のタブにもコピーできます。
+      </p>
+      <p>
+        「ウィンドウ」→「整列・パスファインダー」で整列や分布、閉じた単色シェイプの合体・前面を削除・交差・中マドが使えます。
+      </p>
+      <p>
+        「ファイル」→「書き出し形式」で JPG・PNG・PDF の寸法や画質を設定し、プレビューと容量を確認できます。
+      </p>
+      <p>
         「ウィンドウ」→「色調補正」でパネルの表示を切り替えます。文字の設定で星を押すと、お気に入りに登録・解除できます。
       </p>
       <p>
@@ -290,10 +373,96 @@
       </p>
       <p>
         RGB 8 bit で編集。CMYK は簡易変換です。各辺 16,384 px・合計 4,000
-        万画素以内。切り抜き時は背景以外の枠外データを保持します。グループ、外部リンク、複雑な効果などの複雑なPSDは対象外です。
+        万画素以内。切り抜き時は背景以外の枠外データを保持します。外部リンク、複雑な効果などの複雑なPSDは対象外です。
       </p>
     </dialog>
     <dialog id="saving" aria-label="保存中" closedby="none">ファイルを作成しています…</dialog>
+    <dialog id="exportDialog" aria-labelledby="exportTitle">
+      <form id="exportForm">
+        <h2 id="exportTitle">
+          <i data-lucide="download"></i>書き出し形式<span class="grow"></span
+          ><button type="button" id="exportClose" title="閉じる"><i data-lucide="x"></i></button>
+        </h2>
+        <div class="export-layout">
+          <div class="export-left">
+            <div id="exportPreview"><canvas id="exportImage"></canvas></div>
+            <div class="export-line">
+              <button type="button" id="exportZoom" title="表示倍率を切り替え">100%</button
+              ><span id="exportName"></span><strong id="exportBytes" aria-live="polite"></strong>
+            </div>
+          </div>
+          <div class="export-right">
+            <h3>ファイル設定</h3>
+            <label
+              >形式<select id="exportFormat">
+                <option value="jpg">JPG</option>
+                <option value="png">PNG</option>
+                <option value="pdf">PDF</option>
+              </select></label
+            >
+            <label id="exportAlphaRow"
+              ><input id="exportAlpha" type="checkbox" checked />透明部分を保持</label
+            >
+            <label id="exportCompressionRow"
+              >圧縮<select id="exportCompression">
+                <option value="lossless">可逆圧縮</option>
+                <option value="jpeg">JPEG 圧縮</option>
+              </select></label
+            >
+            <label id="qualityRow"
+              >画質<input type="range" min="1" max="100" id="exportSlider" value="95" /><input
+                type="number"
+                id="exportQuality"
+                min="1"
+                max="100"
+                required
+                value="95"
+              />%</label
+            >
+            <label id="limitRow"
+              >容量の上限<input
+                type="number"
+                id="exportLimit"
+                min="1"
+                max="1000000"
+                placeholder="指定なし"
+              />KB</label
+            >
+            <h3>画像サイズ</h3>
+            <label
+              >倍率<input
+                id="exportScale"
+                type="number"
+                min="0.001"
+                step="any"
+                required
+                value="100"
+              />%</label
+            >
+            <label>幅<input id="exportWidth" type="number" min="1" max="16384" required />px</label>
+            <label>高さ<input id="exportHeight" type="number" min="1" max="16384" required />px</label>
+            <label><input id="exportLock" type="checkbox" checked />縦横比を固定</label>
+            <label id="exportResolutionRow"
+              >解像度<input
+                type="number"
+                id="exportResolution"
+                min="1"
+                max="9600"
+                step="any"
+                required
+              />ppi</label
+            >
+            <p id="exportHint"></p>
+            <div role="alert" id="exportError"></div>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="exportReset">初期設定に戻す</button><span class="grow"></span
+          ><button type="button" id="exportCancel">キャンセル</button
+          ><button type="submit" class="primary" id="exportSubmit">書き出し</button>
+        </div>
+      </form>
+    </dialog>
     <dialog id="settings">
       <form>
         <h2 id="title"></h2>

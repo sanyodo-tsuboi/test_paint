@@ -1,3 +1,17 @@
+import {
+  peers,
+  copyTree,
+  clickRow,
+  selectRows,
+  ordered,
+  replaceRows,
+  duplicate,
+  merged,
+  align,
+  extent,
+} from './stack'
+import { isShape, pathfinder } from './pathfinder'
+import { exportDialog, exportImage, download } from './export-ui'
 import { editTone } from './tone'
 import { transformHandles } from './transform-ui'
 import { preference, rememberPreference } from './preferences'
@@ -16,6 +30,18 @@ import {
   Undo2,
   Redo2,
   FolderOpen,
+  Folder,
+  CornerDownRight,
+  Layers2,
+  Group,
+  AlignHorizontalJustifyStart,
+  AlignHorizontalJustifyCenter,
+  AlignHorizontalJustifyEnd,
+  AlignVerticalJustifyStart,
+  AlignVerticalJustifyCenter,
+  AlignVerticalJustifyEnd,
+  AlignHorizontalDistributeCenter,
+  AlignVerticalDistributeCenter,
   Download,
   ChevronDown,
   CircleHelp,
@@ -66,6 +92,7 @@ import {
   encode,
   load,
   isBackground,
+  walk,
   reframe,
   fromImage,
   modes,
@@ -95,7 +122,7 @@ import {
   type Point,
 } from './pixels'
 import { ask, settings, type Values } from './controls'
-import { textEditor, tracePath, pathShape, hex } from './objects'
+import { textEditor, tracePath, pathShape, compoundShape, hex } from './objects'
 createIcons({
   icons: {
     Crop,
@@ -106,6 +133,18 @@ createIcons({
     Undo2,
     Redo2,
     FolderOpen,
+    Folder,
+    CornerDownRight,
+    Layers2,
+    Group,
+    AlignHorizontalJustifyStart,
+    AlignHorizontalJustifyCenter,
+    AlignHorizontalJustifyEnd,
+    AlignVerticalJustifyStart,
+    AlignVerticalJustifyCenter,
+    AlignVerticalJustifyEnd,
+    AlignHorizontalDistributeCenter,
+    AlignVerticalDistributeCenter,
     Download,
     ChevronDown,
     CircleHelp,
@@ -173,6 +212,9 @@ type State = {
   mask?: Surface
   layers: Layer[]
   active: number
+  picked: number[]
+  anchor: number
+  folder: number[]
   ppi: number
   dirty: boolean
 }
@@ -181,6 +223,7 @@ const tabs: Tab[] = []
 let tab: Tab | undefined
 let maskMode = false
 let pen: BezierKnot[] = []
+let editingComponent = 0
 let editingPath = false
 let stroke: Surface | undefined
 let anchor = 0
@@ -192,8 +235,8 @@ let diameter = 36,
   tolerance = 24,
   contiguous = true
 let selectionMode = 'replace'
-const active = () => state.layers[state.active]
-const reference = { x: 216, y: 185, w: 284, h: 199 }
+const active = () => peers(state)[state.active]
+const sampleCrop = { x: 216, y: 185, w: 284, h: 199 }
 const file = el<HTMLInputElement>('file')
 const grid = el<HTMLInputElement>('grid')
 const ratio = el<HTMLSelectElement>('ratio')
@@ -221,7 +264,13 @@ function message(text: string) {
 }
 
 function snapshot(s: State): State {
-  return { ...s, layers: [...s.layers], selection: s.selection ? { ...s.selection } : undefined }
+  return {
+    ...s,
+    layers: copyTree(s.layers),
+    picked: [...s.picked],
+    folder: [...s.folder],
+    selection: s.selection ? { ...s.selection } : undefined,
+  }
 }
 function switchTab(next: Tab) {
   hideStart()
@@ -253,9 +302,12 @@ function addTab(
     doc: next,
     state: {
       frame: { x: 0, y: 0, w, h },
-      layers: [...next.layers],
+      layers: copyTree(next.layers),
+      folder: [],
+      picked: [next.layers.length - 1],
+      anchor: next.layers.length - 1,
       active: next.layers.length - 1,
-      selection: demo ? { ...reference } : undefined,
+      selection: demo ? { ...sampleCrop } : undefined,
       ppi,
       dirty: false,
     },
@@ -286,69 +338,106 @@ function refresh() {
   const { frame, layers } = state
   draw(layers, frame, picture)
   el('size').textContent = frame.w + ' × ' + frame.h + ' px'
-  el('count').textContent = String(layers.length)
+  el('count').textContent =
+    (state.picked.length > 1 ? state.picked.length + ' / ' : '') + String(Array.from(walk(layers)).length)
+  const pass = blend.querySelector<HTMLOptionElement>('[value="pass through"]')
+  if (selectedLayers().every((l) => l.children) && !pass) blend.add(new Option('通過', 'pass through'), 0)
+  if (!selectedLayers().every((l) => l.children)) pass?.remove()
   blend.value = active().blendMode ?? 'normal'
-  blend.disabled = !!active().adjustment || isBackground(active())
+  blend.disabled = selectedLayers().some((l) => !!l.adjustment || isBackground(l))
   opacity.value = String(Math.round((active().opacity ?? 1) * 100))
-  opacity.disabled = isBackground(active())
+  opacity.disabled = selectedLayers().some(isBackground)
   const list = el('layerList')
   list.replaceChildren()
-  layers.forEach((layer, i) => {
-    const row = document.createElement('div')
-    row.className = 'layer' + (state.active === i ? ' active' : '')
-    const button = document.createElement('button')
-    button.title = layer.name + (layer.hidden ? ' を表示' : ' を非表示')
-    button.append(createElement(layer.hidden ? EyeOff : Eye))
-    button.onclick = (e) => {
-      e.stopPropagation()
-      commit(() => (state.layers[i] = { ...layer, hidden: !layer.hidden }))
-    }
-    row.append(button)
-    function thumb(img: Surface, x: number, y: number, mask = false) {
-      const c = surface(78, 68)
-      const scale = Math.min(78 / frame.w, 68 / frame.h)
-      ctx(c).drawImage(
-        img,
-        (78 - frame.w * scale) / 2 + x * scale,
-        (68 - frame.h * scale) / 2 + y * scale,
-        img.width * scale,
-        img.height * scale,
-      )
-      if (state.active === i && mask === maskMode) c.className = 'selected'
-      c.title = mask ? 'マスクを編集' : 'レイヤーを編集'
-      c.dataset.mask = String(mask)
-      row.append(c)
-    }
-    if (layer.adjustment) row.append(createElement(Contrast))
-    else thumb(pixels(layer), layer.left ?? 0, layer.top ?? 0)
-    if (layer.mask) thumb(maskCanvas(layer, frame), 0, 0, true)
-    const label = document.createElement('span')
-    label.textContent = layer.name || 'レイヤー ' + (i + 1)
-    row.append(label)
-    if (layer.vectorMask) row.append(createElement(VectorSquare))
-    if (layer.placedLayer) row.append(createElement(FileImage))
-    if (layer.text) row.append(createElement(Type))
-    if (isBackground(layer)) row.append(createElement(LockKeyhole))
-    row.onclick = (e) => {
-      const mask = (e.target as HTMLElement).dataset.mask === 'true'
-      if (i !== state.active || mask !== maskMode) {
-        pen = []
-        editingPath = false
-        state.active = i
-        maskMode = mask
-        refresh()
+  function rows(stack: Layer[], folder: number[]) {
+    const same = folder.join('/') === state.folder.join('/')
+    stack.forEach((layer, i) => {
+      const current = same && state.picked.includes(i)
+      if (layer.children && layer.opened !== false) rows(layer.children, [...folder, i])
+      const row = document.createElement('div')
+      row.className = 'layer' + (current ? ' active' : '') + (layer.children ? ' group-row' : '')
+      row.style.paddingLeft = 4 + folder.length * 13 + 'px'
+      row.dataset.path = [...folder, i].join('/')
+      row.title = (layer.name ?? 'レイヤー') + ' · Ctrl で複数選択、Shift で範囲選択'
+      const button = document.createElement('button')
+      button.title = layer.name + (layer.hidden ? ' を表示' : ' を非表示')
+      button.append(createElement(layer.hidden ? EyeOff : Eye))
+      button.onclick = (e) => {
+        e.stopPropagation()
+        commit(() => (stack[i] = { ...layer, hidden: !layer.hidden }))
       }
-    }
-    row.ondblclick = () => editLayer()
-    row.oncontextmenu = (e) => {
-      e.preventDefault()
-      state.active = i
-      maskMode = false
-      refresh()
-      showMenu(document.querySelector('[data-menu=layer]')!)
-    }
-    list.prepend(row)
-  })
+      row.append(button)
+      function thumb(img: Surface, x: number, y: number, mask = false) {
+        const c = surface(78, 68)
+        const scale = Math.min(78 / frame.w, 68 / frame.h)
+        ctx(c).drawImage(
+          img,
+          (78 - frame.w * scale) / 2 + x * scale,
+          (68 - frame.h * scale) / 2 + y * scale,
+          img.width * scale,
+          img.height * scale,
+        )
+        if (same && state.active === i && mask === maskMode) c.className = 'selected'
+        c.title = mask ? 'マスクを編集' : 'レイヤーを編集'
+        c.dataset.mask = String(mask)
+        row.append(c)
+      }
+      if (layer.clipping) row.append(createElement(CornerDownRight))
+      if (layer.children) {
+        const toggle = document.createElement('button')
+        toggle.className = 'expand'
+        toggle.title = 'グループを開閉'
+        toggle.ariaExpanded = String(layer.opened !== false)
+        toggle.append(createElement(layer.opened === false ? ChevronRight : ChevronDown))
+        toggle.onclick = (e) => {
+          e.stopPropagation()
+          if (
+            layer.opened !== false &&
+            state.folder.slice(0, folder.length + 1).join('/') === [...folder, i].join('/')
+          )
+            selectRows(state, [i], folder)
+          stack[i] = { ...layer, opened: layer.opened === false }
+          refresh()
+        }
+        row.append(toggle, createElement(layer.opened === false ? Folder : FolderOpen))
+      } else if (layer.adjustment) row.append(createElement(Contrast))
+      else thumb(pixels(layer), layer.left ?? 0, layer.top ?? 0)
+      if (layer.mask) thumb(maskCanvas(layer, frame), 0, 0, true)
+      const label = document.createElement('span')
+      label.textContent = layer.name || 'レイヤー ' + (i + 1)
+      row.append(label)
+      if (layer.vectorMask) row.append(createElement(VectorSquare))
+      if (layer.placedLayer) row.append(createElement(FileImage))
+      if (layer.text) row.append(createElement(Type))
+      if (isBackground(layer)) row.append(createElement(LockKeyhole))
+      row.onclick = (e) => {
+        const mask = (e.target as HTMLElement).dataset.mask === 'true'
+        if (e.altKey && i > 0) {
+          commit(() => {
+            stack[i] = { ...layer, clipping: !layer.clipping }
+          })
+          return
+        }
+        if (!current || state.picked.length > 1 || e.ctrlKey || e.shiftKey || mask !== maskMode) {
+          pen = []
+          editingPath = false
+          clickRow(state, folder, i, e)
+          maskMode = mask && state.picked.length === 1
+          refresh()
+        }
+      }
+      row.ondblclick = () => editLayer()
+      row.oncontextmenu = (e) => {
+        e.preventDefault()
+        if (!current) selectRows(state, [i], folder)
+        maskMode = false
+        refresh()
+        showMenu(document.querySelector('[data-menu=layer]')!)
+      }
+      list.prepend(row)
+    })
+  }
+  rows(layers, [])
   thumbnail()
   renderView()
   setTool(tool)
@@ -391,10 +480,10 @@ function restore(from: State[], to: State[]) {
   refresh()
 }
 function put(layer: Layer) {
-  state.layers[state.active] = layer
+  peers(state)[state.active] = layer
 }
 function insert(layer: Layer) {
-  state.layers.splice(++state.active, 0, layer)
+  insertMany([layer])
   maskMode = false
 }
 function editLayer() {
@@ -414,19 +503,39 @@ function editLayer() {
       },
       l,
     )
-  if (l.vectorMask && l.vectorMask.paths.length === 1 && l.vectorFill?.type === 'color') {
-    if (l.vectorStroke?.strokeEnabled) return message('線付きシェイプは移動・変形に対応しています。')
-    setTool('pen')
-    editingPath = true
-    pen = structuredClone(l.vectorMask.paths[0].knots)
-    color.value = hex(l.vectorFill.color, color.value)
-    paintOverlay()
+  if (l.vectorMask?.paths.length && l.vectorFill?.type === 'color') {
+    if (!isShape(l)) return message('線付きシェイプや開いたパスは移動・変形に対応しています。')
+    const paths = l.vectorMask.paths
+    const fill = hex(l.vectorFill.color, color.value)
+    function begin(index: number) {
+      setTool('pen')
+      editingPath = true
+      editingComponent = index
+      pen = structuredClone(paths[index].knots)
+      color.value = fill
+      paintOverlay()
+    }
+    if (paths.length === 1) begin(0)
+    else if (paths.slice(1).every((path) => path.operation === 'exclude')) {
+      const options = paths.map((path, i) => i + 1 + '  (' + path.knots.length + ' 点)')
+      ask('複合シェイプを編集', [['part', '輪郭', options[0], options]], (v) =>
+        begin(options.indexOf(v.part)),
+      )
+    } else message('この複合パスは移動・変形に対応しています。')
     return
   }
   act('rename')
 }
-blend.onchange = () => commit(() => put({ ...active(), blendMode: blend.value as Layer['blendMode'] }))
-opacity.onchange = () => commit(() => put({ ...active(), opacity: clamp(+opacity.value, 0, 100) / 100 }))
+blend.onchange = () =>
+  commit(() => {
+    const list = peers(state)
+    for (const i of state.picked) list[i] = { ...list[i], blendMode: blend.value as Layer['blendMode'] }
+  })
+opacity.onchange = () =>
+  commit(() => {
+    for (const i of state.picked)
+      peers(state)[i] = { ...peers(state)[i], opacity: clamp(+opacity.value, 0, 100) / 100 }
+  })
 function addMask(layer: Layer, selection: Surface) {
   const gray = surface(selection.width, selection.height)
   const g = ctx(gray)
@@ -469,7 +578,7 @@ function apply() {
   message(area.w + ' × ' + area.h + ' px に切り抜きました')
 }
 const saving = el<HTMLDialogElement>('saving')
-async function save(format: Format | 'choose' = 'choose', quality = 0.95) {
+async function save(format: Format | 'choose' | 'export' = 'choose', quality = 0.95) {
   if (pen.length) return message('Enter でパスを確定してから保存してください。')
   if (saving.open) return
   const base = doc.name.replace(/\.[^.]*$/, '')
@@ -493,6 +602,7 @@ async function save(format: Format | 'choose' = 'choose', quality = 0.95) {
     const layers = area ? reframe(state.layers, state.frame, area) : state.layers
     const canvas = area ? surface(area.w, area.h) : picture
     if (area) draw(layers, area, canvas)
+    if (format === 'export') return exportImage(canvas, base, state.ppi)
     let blob: Blob
     if (format === 'psd' || format === 'cmyk') {
       blob = new Blob([encode(doc, layers, canvas, state.ppi, format === 'cmyk')], {
@@ -504,11 +614,7 @@ async function save(format: Format | 'choose' = 'choose', quality = 0.95) {
     } else {
       blob = await rasterFile(canvas, format, quality)
     }
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(blob)
-    link.download = ticket ?? base + (format === 'cmyk' ? '_CMYK.psd' : '_編集.' + format)
-    link.click()
-    setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+    download(blob, ticket ?? base + (format === 'cmyk' ? '_CMYK.psd' : '_編集.' + format))
   } catch (error) {
     message('保存に失敗しました。' + (error as Error).message)
   } finally {
@@ -516,17 +622,39 @@ async function save(format: Format | 'choose' = 'choose', quality = 0.95) {
   }
 }
 function disabled(action: string) {
+  const items = selectedLayers()
+  const list = peers(state)
+  const locked = items.some(isBackground)
+  const many = items.length > 1
+  if (alignActions.includes(action))
+    return (
+      locked || items.some((l) => l.adjustment) || (action.startsWith('distribute') && items.length < 3)
+    )
+  if (pathActions.some((a) => a === action)) return !many || !items.every(isShape)
+  if (many && ['style', 'rename', 'editLayer', 'raster', 'mask', 'clip', 'ungroup'].includes(action))
+    return true
+  if (active().children && ['style', 'raster', 'remove'].includes(action)) return true
   switch (action) {
+    case 'group':
+      return locked
+    case 'ungroup':
+      return !active().children || !active().children?.length
+    case 'clip':
+      return state.active === 0 || locked
+    case 'merge':
+      return !many && !active().children && state.active === 0
+    case 'pasteLayers':
+      return !clipboard
     case 'repair':
       return !state.selection
     case 'style':
       return !!active().adjustment || isBackground(active())
     case 'deleteLayer':
-      return state.layers.length === 1
+      return !state.folder.length && list.length === items.length
     case 'up':
-      return state.active === state.layers.length - 1 || isBackground(active())
+      return Math.max(...state.picked) === list.length - 1 || locked
     case 'down':
-      return state.active === 0 || isBackground(state.layers[state.active - 1])
+      return Math.min(...state.picked) === 0 || isBackground(list[Math.min(...state.picked) - 1])
     case 'mask':
       return isBackground(active()) && !active().mask
     case 'invert':
@@ -538,8 +666,6 @@ function disabled(action: string) {
       return !undo.length
     case 'redo':
       return !redo.length
-    case 'reference':
-      return state.frame.w < 500 || state.frame.h < 384
     default:
       return false
   }
@@ -784,7 +910,7 @@ function paint(layer: Layer, marks: Surface, erase = false) {
     g.drawImage(clipped, 0, 0)
     return withMask(layer, gray)
   }
-  if (layer.placedLayer || layer.text || layer.vectorMask || layer.adjustment)
+  if (layer.children || layer.placedLayer || layer.text || layer.vectorMask || layer.adjustment)
     throw Error('新規ピクセルレイヤーを追加するか、レイヤーメニューからラスタライズしてください。')
   const x = Math.min(0, layer.left ?? 0),
     y = Math.min(0, layer.top ?? 0)
@@ -862,7 +988,16 @@ function penDrag(p: Point) {
 }
 function finishPath() {
   if (pen.length < 2) return message('アンカーを追加してください。')
-  const shape = pathShape(pen, state.frame, color.value)
+  const paths = editingPath ? active().vectorMask?.paths : undefined
+  if (editingPath && !paths?.[editingComponent]) return message('パスを選択し直してください。')
+  const shape =
+    paths && paths.length > 1
+      ? compoundShape(
+          paths.map((p, i) => (i === editingComponent ? { ...p, knots: structuredClone(pen) } : p)),
+          state.frame,
+          color.value,
+        )
+      : pathShape(pen, state.frame, color.value)
   commit(() => {
     if (editingPath) {
       const { vectorOrigination, vectorStroke, referencePoint, ...base } = active()
@@ -920,7 +1055,10 @@ function beginEdit(e: PointerEvent, start: Point) {
   if (tool === 'lasso') pathPoints = [p]
   if (tool === 'brush' || tool === 'erase') {
     if (layer.hidden) return message('レイヤーを表示してください。')
-    if (!maskMode && (layer.placedLayer || layer.text || layer.vectorMask || layer.adjustment))
+    if (
+      !maskMode &&
+      (layer.children || layer.placedLayer || layer.text || layer.vectorMask || layer.adjustment)
+    )
       return message('ピクセルレイヤーを選択するか、右下の ＋ で描画用レイヤーを追加してください。')
     stroke = surface(picture.width, picture.height)
     paintStroke(stroke, p, p, diameter, hardness, color.value)
@@ -931,7 +1069,7 @@ function beginEdit(e: PointerEvent, start: Point) {
 }
 function continueEdit(d: Drag, e: PointerEvent) {
   const p = imagePoint(e),
-    layer = d.before.layers[d.before.active]
+    layer = peers(d.before)[d.before.active]
   if (tool === 'lasso') {
     pathPoints.push(p)
     paintOverlay()
@@ -940,14 +1078,16 @@ function continueEdit(d: Drag, e: PointerEvent) {
   if (tool === 'pen') return penDrag(p)
   if (tool === 'move') {
     const a = pointer(e)
-    put(
-      move(
-        layer,
-        Math.round((a.x - d.startX) / view.scale),
-        Math.round((a.y - d.startY) / view.scale),
-        state.frame,
-      ),
-    )
+    for (const i of state.picked) {
+      const l = peers(d.before)[i]
+      if (!isBackground(l) && !l.adjustment)
+        peers(state)[i] = move(
+          l,
+          Math.round((a.x - d.startX) / view.scale),
+          Math.round((a.y - d.startY) / view.scale),
+          state.frame,
+        )
+    }
   } else if (stroke) {
     paintStroke(stroke, d.last!, p, diameter, hardness, color.value)
     put(paint(layer, stroke, tool === 'erase'))
@@ -1036,17 +1176,22 @@ function changeImage(angle: number, flipX = false, flipY = false) {
 }
 function freeTransform() {
   const layer = active()
-  if (isBackground(layer) || layer.adjustment)
+  const items = selectedLayers()
+  const multi = items.length > 1
+  if (items.some((l) => isBackground(l) || l.adjustment))
     return message('画像レイヤーを選択してください。背景は複製してから変形できます。')
-  if (layer.hidden) return message('レイヤーを表示してから変形してください。')
+  if (items.some((l) => l.hidden)) return message('レイヤーを表示してから変形してください。')
   // Fit ordinary painted layers to their visible pixels, ignoring transparent padding.
   const image = pixels(layer)
-  const bounds =
-    layer.imageData && !layer.placedLayer && !layer.vectorMask && !layer.text
-      ? alphaBounds(layer.imageData)
-      : undefined
-  const x = (layer.left ?? 0) + (bounds?.x ?? 0),
-    y = (layer.top ?? 0) + (bounds?.y ?? 0)
+  const bounds = multi
+    ? extent({ children: items })
+    : layer.children
+      ? extent(layer)
+      : layer.imageData && !layer.placedLayer && !layer.vectorMask && !layer.text
+        ? alphaBounds(layer.imageData)
+        : undefined
+  const x = (multi || layer.children ? 0 : (layer.left ?? 0)) + (bounds?.x ?? 0),
+    y = (multi || layer.children ? 0 : (layer.top ?? 0)) + (bounds?.y ?? 0)
   const w = bounds?.w ?? image.width,
     h = bounds?.h ?? image.height
   function matrix(v: Values) {
@@ -1072,8 +1217,15 @@ function freeTransform() {
       ['vertical', '上下反転', false],
     ],
     (v) => {
+      if (multi) {
+        const m = matrix(v)
+        return commit(() => {
+          const list = peers(state)
+          for (const i of state.picked) list[i] = transform(list[i], m, state.frame)
+        })
+      }
       const source =
-        bounds && (w !== image.width || h !== image.height)
+        !layer.children && bounds && (w !== image.width || h !== image.height)
           ? {
               ...layer,
               left: x,
@@ -1088,7 +1240,7 @@ function freeTransform() {
     (v) => {
       if (!v.width) return draw(state.layers, state.frame, picture)
       validateSize(+v.width, +v.height)
-      draw(state.layers, state.frame, picture, { layer, matrix: matrix(v) })
+      draw(state.layers, state.frame, picture, { layers: new Set(items), matrix: matrix(v) })
     },
     true,
   )
@@ -1110,8 +1262,9 @@ function correction(kind: string, old?: AdjustmentLayer) {
     })
   }
   function preview(adjustment?: AdjustmentLayer) {
-    const layers = [...state.layers]
-    if (adjustment) layers.splice(state.active + (old ? 0 : 1), old ? 1 : 0, { ...base, adjustment })
+    const layers = copyTree(state.layers)
+    if (adjustment)
+      peers({ ...state, layers }).splice(state.active + (old ? 0 : 1), old ? 1 : 0, { ...base, adjustment })
     draw(layers, state.frame, picture)
   }
   if (kind === 'brightness/contrast') {
@@ -1141,15 +1294,162 @@ function correction(kind: string, old?: AdjustmentLayer) {
         : { type: 'hue/saturation' as const }
   // Histogram reflects only layers below the adjustment being edited.
   const below = state.active + (old ? 0 : 1)
-  const isolate = kind === 'levels' && below < state.layers.length
-  if (isolate) draw(state.layers.slice(0, below), state.frame, picture)
+  const isolate = kind === 'levels' && below < peers(state).length
+  if (isolate) draw(peers(state).slice(0, below), state.frame, picture)
   try {
     editTone(initial, !!old, applyValue, preview)
   } finally {
     if (isolate) preview()
   }
 }
+const alignActions = ['left', 'center', 'right', 'top', 'middle', 'bottom', 'distributeX', 'distributeY']
+const pathActions = ['combine', 'subtract', 'intersect', 'exclude'] as const
+let clipboard: { layers: Layer[]; links: DocumentData['psd']['linkedFiles']; frame: Rect } | undefined
+function selectedLayers() {
+  const list = peers(state)
+  return ordered(state).map((i) => list[i])
+}
+function insertMany(items: Layer[]) {
+  const list = peers(state)
+  const start = Math.max(...state.picked) + 1
+  list.splice(start, 0, ...items)
+  selectRows(
+    state,
+    items.map((_, n) => start + n),
+  )
+  maskMode = false
+}
+function stackAction(action: string): boolean {
+  const list = peers(state)
+  const indices = ordered(state)
+  const items = selectedLayers()
+  const layer = active()
+  if (alignActions.includes(action)) {
+    const target = el<HTMLSelectElement>('alignTo').value
+    if (target === 'selection' && !state.selection) throw Error('先に選択範囲を作成してください。')
+    const rect =
+      target === 'selection'
+        ? state.selection
+        : target === 'canvas' || items.length === 1
+          ? state.frame
+          : undefined
+    commit(() => align(state, action, rect))
+  } else if (pathActions.some((a) => a === action)) {
+    const shape = pathfinder(items, action as (typeof pathActions)[number], state.frame)
+    commit(() => replaceRows(state, indices, [shape]))
+  } else
+    switch (action) {
+      case 'group':
+        {
+          const children = items.map((item, i) =>
+            !i && item.clipping ? { ...item, clipping: false } : item,
+          )
+          commit(() =>
+            replaceRows(state, indices, [
+              {
+                name: 'グループ',
+                opened: true,
+                children,
+                clipping: items[0].clipping,
+                blendMode: 'pass through',
+              },
+            ]),
+          )
+        }
+        break
+      case 'ungroup':
+        if (layer.mask || layer.effects)
+          throw Error('グループのマスク・効果を解除してから実行してください。')
+        commit(() =>
+          replaceRows(
+            state,
+            indices,
+            layer.children!.map((l) => ({
+              ...l,
+              hidden: layer.hidden || l.hidden,
+              clipping: layer.clipping || l.clipping,
+              opacity: (layer.opacity ?? 1) * (l.opacity ?? 1),
+            })),
+          ),
+        )
+        break
+      case 'clip':
+        commit(() => put({ ...layer, clipping: !layer.clipping }))
+        break
+      case 'merge': {
+        const range = items.length > 1 || layer.children ? indices : [state.active - 1, state.active]
+        const parts = range.map((i) => list[i])
+        const result = merged(parts, state.frame, parts[0].name ?? '結合レイヤー')
+        commit(() => replaceRows(state, range, [result]))
+        break
+      }
+      case 'copyLayers':
+        clipboard = {
+          layers: copyTree(items),
+          frame: { ...state.frame },
+          links: doc.psd.linkedFiles?.filter((file) =>
+            Array.from(walk(items)).some((l) => l.placedLayer?.id === file.id),
+          ),
+        }
+        message(items.length + ' レイヤーをコピーしました。Ctrl+V で貼り付けます。')
+        break
+      case 'pasteLayers': {
+        const saved = clipboard!
+        const pasted = saved.layers.map((l) => move(duplicate(l, guid), 0, 0, state.frame, saved.frame))
+        const links = doc.psd.linkedFiles ?? []
+        doc.psd.linkedFiles = [
+          ...links,
+          ...(saved.links ?? []).filter((f) => !links.some((item) => item.id === f.id)),
+        ]
+        commit(() => insertMany(pasted))
+        break
+      }
+      case 'duplicate':
+        if (items.length === 1 && state.selection && !layer.adjustment && !layer.children) return false
+        commit(() => insertMany(items.map((l) => duplicate(l, guid))))
+        break
+      case 'deleteLayer':
+        commit(() => replaceRows(state, indices, []))
+        break
+      case 'up':
+      case 'down':
+        commit(() => {
+          const delta = action === 'up' ? 1 : -1
+          for (const i of delta > 0 ? [...indices].reverse() : indices) {
+            const j = i + delta
+            ;[list[i], list[j]] = [list[j], list[i]]
+          }
+          if (list[0].clipping) list[0] = { ...list[0], clipping: false }
+          selectRows(
+            state,
+            indices.map((i) => i + delta),
+          )
+        })
+        break
+      default:
+        return false
+    }
+  maskMode = false
+  return true
+}
+
 function layerAction(action: string) {
+  if (
+    editingPath &&
+    [
+      'group',
+      'ungroup',
+      'merge',
+      'duplicate',
+      'pasteLayers',
+      'deleteLayer',
+      'transform',
+      'newLayer',
+      ...pathActions,
+    ].includes(action)
+  )
+    return message('先に Enter でパスを確定するか、Esc で取り消してください。')
+  if (stackAction(action)) return
   const layer = active()
   const { w, h } = state.frame
   switch (action) {
@@ -1159,8 +1459,8 @@ function layerAction(action: string) {
     case 'style':
       styleDialog(layer, (next, preview) => {
         if (!preview) return commit(() => put(next))
-        const layers = [...state.layers]
-        layers[state.active] = next
+        const layers = copyTree(state.layers)
+        peers({ ...state, layers })[state.active] = next
         draw(layers, state.frame, picture)
       })
       break
@@ -1191,26 +1491,7 @@ function layerAction(action: string) {
           ctx(part).drawImage(selected, -x, -y)
           insert(layerFrom(part, (layer.name ?? '') + ' のコピー', x, y))
           clearSelection()
-        } else {
-          const { id, protected: locks, nameSource, transparencyProtected, ...rest } = layer
-          if (rest.placedLayer) rest.placedLayer = { ...rest.placedLayer, placed: guid() }
-          insert({ ...rest, name: layer.name + ' のコピー' })
         }
-      })
-      break
-    case 'deleteLayer':
-      commit(() => {
-        state.layers.splice(state.active, 1)
-        state.active = Math.max(0, state.active - 1)
-      })
-      break
-    case 'up':
-    case 'down':
-      commit(() => {
-        const target = state.active + (action === 'up' ? 1 : -1)
-        state.layers.splice(state.active, 1)
-        state.layers.splice(target, 0, layer)
-        state.active = target
       })
       break
     case 'rename':
@@ -1269,12 +1550,8 @@ function layerAction(action: string) {
     case 'hue/saturation':
       correction(action)
       break
-    case 'pdf':
-    case 'png':
-      save(action)
-      break
-    case 'jpg':
-      ask('JPEG 書き出し', [['quality', '画質 (%)', 95, 1, 100]], (v) => save('jpg', +v.quality / 100))
+    case 'export':
+      save('export')
       break
     case 'invert':
       remember(state)
@@ -1311,6 +1588,7 @@ function layerAction(action: string) {
           doc.psd = { width: 0, height: 0 }
           el('filename').textContent = ''
           el('layerList').replaceChildren()
+          el('geometryPanel').hidePopover()
           showStart(false)
         }
       }
@@ -1552,15 +1830,15 @@ const menus: Record<string, string[][]> = {
     ['save', '名前を付けて保存…', 'Ctrl S'],
     ['embed', '画像を埋め込み配置'],
     ['cmyk', 'CMYK PSD 書き出し（簡易）'],
-    ['png', 'PNG 書き出し'],
-    ['jpg', 'JPEG 書き出し'],
-    ['pdf', 'PDF 書き出し'],
+    ['export', '書き出し形式…', 'Ctrl Alt Shift W'],
     ['sample', 'サンプルを開く'],
   ],
   edit: [
     ['undo', '元に戻す', 'Ctrl Z'],
     ['redo', 'やり直す', 'Ctrl Shift Z'],
     ['apply', '切り抜きを適用', 'Enter'],
+    ['copyLayers', 'レイヤーをコピー', 'Ctrl C'],
+    ['pasteLayers', '貼り付け', 'Ctrl V'],
     ['transform', '自由変形', 'Ctrl T'],
     ['repair', '周囲の色で補完'],
     ['remove', '選択範囲を消去', 'Del'],
@@ -1578,6 +1856,11 @@ const menus: Record<string, string[][]> = {
   layer: [
     ['newLayer', '新規レイヤー', 'Ctrl Shift N'],
     ['duplicate', 'レイヤーの複製・選択範囲のコピー', 'Ctrl J'],
+    ['group', 'レイヤーをグループ化', 'Ctrl G'],
+    ['ungroup', 'グループ解除', 'Ctrl Shift G'],
+    ['clip', 'クリッピングマスクを作成', 'Ctrl Alt G'],
+    ['merge', 'レイヤーを結合', 'Ctrl E'],
+    ['geometry', '整列・パスファインダー…'],
     ['editLayer', 'レイヤーを編集'],
     ['rename', '名前を変更'],
     ['style', 'レイヤースタイル'],
@@ -1590,11 +1873,11 @@ const menus: Record<string, string[][]> = {
   selection: [
     ['all', 'すべてを選択', 'Ctrl A'],
     ['invert', '選択範囲を反転', 'Ctrl Shift I'],
-    ['reference', '動画と同じ範囲'],
     ['clear', '選択を解除', 'Esc'],
   ],
   window: [
     ['toggleAdjustments', '色調補正'],
+    ['geometry', '整列・パスファインダー…'],
     ['panels', 'パネルを表示・非表示'],
   ],
   view: [
@@ -1612,7 +1895,12 @@ function showMenu(button: HTMLElement) {
     const item = document.createElement('button')
     item.dataset.act = act
     item.disabled = disabled(act)
-    item.textContent = title
+    item.textContent =
+      act === 'clip' && active().clipping
+        ? 'クリッピングマスクを解除'
+        : act === 'merge' && state.picked.length === 1 && !active().children
+          ? '下のレイヤーと結合'
+          : title
     if (act === 'toggleAdjustments') {
       const visible = !adjustmentPanel.hidden && !document.body.classList.contains('collapsed')
       item.setAttribute('role', 'menuitemcheckbox')
@@ -1639,9 +1927,14 @@ function act(action: string) {
   if (drag || (start.hidden && disabled(action))) return
   switch (action) {
     default:
-      layerAction(action)
+      try {
+        layerAction(action)
+      } catch (e) {
+        message((e as Error).message)
+      }
       break
     case 'new':
+      el('geometryPanel').hidePopover()
       showStart(!!tab)
       break
     case 'open':
@@ -1671,10 +1964,8 @@ function act(action: string) {
       setTool('select')
       select({ x: 0, y: 0, w: state.frame.w, h: state.frame.h })
       break
-    case 'reference':
-      ratio.value = '0'
-      setTool('crop')
-      select({ ...reference })
+    case 'geometry':
+      el('geometryPanel').togglePopover()
       break
     case 'toggleAdjustments':
       adjustmentPanel.hidden = !adjustmentPanel.hidden && !document.body.classList.contains('collapsed')
@@ -1724,6 +2015,7 @@ document.addEventListener('keydown', (e) => {
   if (
     saving.open ||
     pdfDialog.open ||
+    exportDialog.open ||
     settings.open ||
     help.open ||
     e.isComposing ||
@@ -1756,7 +2048,11 @@ document.addEventListener('keydown', (e) => {
       s: 'save',
       n: e.shiftKey ? 'newLayer' : 'new',
       j: 'duplicate',
-      w: 'closeTab',
+      g: e.altKey ? 'clip' : e.shiftKey ? 'ungroup' : 'group',
+      e: 'merge',
+      c: 'copyLayers',
+      v: 'pasteLayers',
+      w: e.altKey && e.shiftKey ? 'export' : 'closeTab',
       t: 'transform',
       u: 'hue/saturation',
       l: 'levels',
@@ -1940,7 +2236,7 @@ window.ondragleave = () => document.body.classList.remove('dragging')
 window.ondrop = (e) => {
   e.preventDefault()
   document.body.classList.remove('dragging')
-  if (!saving.open && !settings.open) enqueue(e.dataTransfer?.files)
+  if (!saving.open && !settings.open && !exportDialog.open) enqueue(e.dataTransfer?.files)
 }
 el('backToEditor').onclick = hideStart
 onCreate((canvas, title, ppi) => {
