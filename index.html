@@ -1,0 +1,513 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; font-src data: blob:; style-src 'self' 'unsafe-inline'; img-src data: blob:; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Framecut — PSDエディター</title>
+    <link rel="icon" href="/framecut.png?inline" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/start.css" />
+    <link rel="stylesheet" href="/editing.css" />
+    <link rel="stylesheet" href="/layers.css" />
+  </head>
+  <body class="starting">
+    <header>
+      <nav>
+        <button data-menu="file">ファイル</button>
+        <button data-menu="edit">編集</button>
+        <button data-menu="image">イメージ</button><button data-menu="layer">レイヤー</button
+        ><button data-menu="selection">選択範囲</button>
+        <button data-menu="view">表示</button>
+        <button data-menu="window">ウィンドウ</button>
+      </nav>
+      <div class="grow"></div>
+      <button class="icon" data-act="undo" title="元に戻す (Ctrl+Z)"><i data-lucide="undo-2"></i></button>
+      <button class="icon" data-act="redo" title="やり直す (Ctrl+Shift+Z)">
+        <i data-lucide="redo-2"></i>
+      </button>
+      <span class="separator"></span>
+      <button class="outline" data-act="open" title="開く (Ctrl+O)">
+        <i data-lucide="folder-open"></i><span>開く</span>
+      </button>
+      <button class="primary" data-act="save" title="名前を付けて保存 (Ctrl+S)">
+        <i data-lucide="download"></i>名前を付けて保存
+      </button>
+      <input type="file" id="embed" hidden accept=".jpg,.jpeg,.png" /><input
+        type="file"
+        multiple
+        accept=".psd,.pdf,.png,.jpg,.jpeg"
+        hidden
+        id="file"
+      />
+      <div class="start-links">
+        <button data-act="sample"><i data-lucide="file-image"></i>サンプルを開く</button>
+        <button data-act="help"><i data-lucide="circle-help"></i>使い方</button>
+      </div>
+    </header>
+    <section id="start">
+      <div class="new-layout">
+        <div class="new-title">
+          <h1>新規作成</h1>
+          <button type="button" id="backToEditor" hidden><i data-lucide="arrow-left"></i>編集に戻る</button>
+        </div>
+        <div class="presets">
+          <div id="categories" aria-label="プリセットの種類">
+            <button type="button" aria-pressed="true">すべて</button>
+            <button type="button" aria-pressed="false">オリジナルサイズ</button>
+            <button type="button" aria-pressed="false">画面</button>
+            <button type="button" aria-pressed="false">印刷</button>
+            <button type="button" aria-pressed="false">SNS</button>
+          </div>
+          <div id="presets"></div>
+          <button type="button" id="dropFiles" data-act="open">
+            <i data-lucide="folder-open"></i>
+            <span
+              ><strong>ファイルを開く</strong> またはここにドロップ<small>PSD・PDF・PNG・JPEG</small></span
+            >
+          </button>
+        </div>
+        <form id="createDocument" class="document-form">
+          <h2><i data-lucide="sliders-horizontal"></i>ドキュメント設定</h2>
+          <label>名前<input id="newName" type="text" required maxlength="120" value="名称未設定" /></label>
+          <div class="dimensions">
+            <label
+              >幅<span class="unit"
+                ><input id="newWidth" type="number" min="1" max="16384" required />px</span
+              ></label
+            >
+            <button type="button" id="swapSize" title="幅と高さを入れ替え">
+              <i data-lucide="arrow-left-right"></i>
+            </button>
+            <label
+              >高さ<span class="unit"
+                ><input id="newHeight" type="number" min="1" max="16384" required />px</span
+              ></label
+            >
+          </div>
+          <label
+            >解像度<span class="unit"
+              ><input type="number" id="newPpi" min="1" max="9600" required />ppi</span
+            ></label
+          >
+          <fieldset>
+            <legend>背景</legend>
+            <div class="swatches">
+              <label><input type="radio" name="background" value="white" /><i></i>白</label>
+              <label><input type="radio" name="background" value="black" /><i></i>黒</label>
+              <label><input type="radio" name="background" value="transparent" checked /><i></i>透明</label>
+            </div>
+          </fieldset>
+          <div id="newError" class="form-error" role="alert"></div>
+          <button class="primary" id="create" type="submit"><i data-lucide="plus"></i>作成</button>
+        </form>
+      </div>
+    </section>
+
+    <div class="options">
+      <div id="currentTool"></div>
+      <span class="separator"></span>
+      <div id="options"></div>
+      <div id="cropOptions">
+        <label for="ratio">縦横比</label>
+        <div class="select">
+          <select id="ratio" aria-label="縦横比">
+            <option value="0">自由</option>
+            <option value="1">1 : 1</option>
+            <option value="1.5">3 : 2</option>
+            <option value="1.33333333333">4 : 3</option>
+            <option value="1.77777777778">16 : 9</option>
+            <option value="0.75">3 : 4</option>
+            <option value="0.5625">9 : 16</option>
+          </select>
+          <i data-lucide="chevron-down"></i>
+        </div>
+        <span class="separator"></span>
+        <label class="grid"><input id="grid" type="checkbox" checked />三分割グリッド</label>
+      </div>
+      <span class="grow"></span>
+      <button data-act="help" title="使い方"><i data-lucide="circle-help"></i>使い方</button>
+    </div>
+    <main>
+      <aside class="rail">
+        <div id="tools"></div>
+        <div class="colors">
+          <input type="color" id="secondary" title="背景色" value="#ffffff" /><input
+            type="color"
+            id="color"
+            title="描画色"
+            value="#253cd4"
+          />
+        </div>
+        <button data-act="swap" title="描画色と背景色を交換 (X)">
+          <i data-lucide="arrow-left-right"></i>
+        </button>
+        <button data-act="fit" title="画面に合わせる (Ctrl+0)"><i data-lucide="maximize"></i></button>
+      </aside>
+      <section class="editor">
+        <div class="tabs">
+          <div id="documents"></div>
+          <div class="tab">
+            <i data-lucide="file-image"></i><b id="filename"></b><span id="tabZoom"></span>
+          </div>
+          <button data-act="closeTab" title="書類を閉じる (Ctrl+W)"><i data-lucide="x"></i></button>
+          <div class="grow"></div>
+          <button id="panels" data-act="panels" title="パネルを表示・非表示">
+            <i data-lucide="panel-right"></i>
+          </button>
+        </div>
+        <div class="workspace">
+          <div class="corner">px</div>
+          <canvas id="horizontal"></canvas><canvas id="vertical"></canvas>
+          <div id="stage">
+            <div id="paper">
+              <canvas id="picture"></canvas>
+              <canvas id="overlay"></canvas>
+              <div id="shade"></div>
+              <div id="box" hidden>
+                <div class="guides"></div>
+                <div id="dimensions"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <footer>
+          <button data-act="minus" title="縮小"><i data-lucide="minus"></i></button>
+          <button data-act="actual" id="percentage" title="100% で表示"></button>
+          <button data-act="plus" title="拡大"><i data-lucide="plus"></i></button>
+          <span class="separator"></span><span id="size"></span> <span class="separator extra"></span
+          ><span class="extra" id="resolution"></span>
+          <div class="grow"></div>
+          <span class="extra">RGB / 8 bit</span>
+        </footer>
+      </section>
+      <aside class="sidebar">
+        <section class="navigator">
+          <h2><i data-lucide="scan"></i>ナビゲーター</h2>
+          <div id="preview">
+            <div id="mini">
+              <canvas id="thumbnail"></canvas>
+              <div id="viewport"></div>
+            </div>
+          </div>
+          <div class="zoom">
+            <button data-act="minus" title="縮小"><i data-lucide="minus"></i></button>
+            <input type="range" id="zoom" aria-label="ズーム" min="-7" max="4" step="0.01" />
+            <button data-act="plus" title="拡大"><i data-lucide="plus"></i></button>
+            <button data-act="actual" id="zoomText" title="100% で表示"></button>
+          </div>
+        </section>
+        <section class="properties">
+          <h2>
+            <i data-lucide="square-dashed"></i>選択範囲<span class="grow"></span>
+            <button data-act="clear" title="選択を解除 (Esc)"><i data-lucide="rotate-ccw"></i></button>
+          </h2>
+          <div class="fields">
+            <label>X<input aria-label="X" id="x" type="number" min="0" />px</label>
+            <label>Y<input aria-label="Y" id="y" type="number" min="0" />px</label>
+            <label>W<input aria-label="幅" id="w" type="number" min="1" />px</label>
+            <label>H<input aria-label="高さ" id="h" type="number" min="1" />px</label>
+          </div>
+          <button data-act="apply" class="primary" title="切り抜きを適用 (Enter)">
+            <i data-lucide="check"></i>切り抜きを適用
+          </button>
+        </section>
+        <section id="adjustments">
+          <h2>
+            <i data-lucide="sliders-horizontal"></i>色調補正<span class="grow"></span>
+            <button data-act="toggleAdjustments" title="色調補正パネルを閉じる">
+              <i data-lucide="x"></i>
+            </button>
+          </h2>
+          <div class="adjust-tools">
+            <button
+              data-act="brightness/contrast"
+              title="明るさ・コントラスト"
+              aria-label="明るさ・コントラスト"
+            >
+              <i data-lucide="sun"></i>明るさ
+            </button>
+            <button data-act="hue/saturation" title="色相・彩度 (Ctrl+U)">
+              <i data-lucide="palette"></i>色相・彩度
+            </button>
+            <button data-act="levels" title="レベル補正 (Ctrl+L)">
+              <i data-lucide="chart-no-axes-column"></i>レベル補正
+            </button>
+          </div>
+        </section>
+        <section class="layers">
+          <h2>
+            <i data-lucide="layers"></i>レイヤー<span class="grow"></span><span id="count"></span
+            ><button data-act="geometry" title="整列・パスファインダー"><i data-lucide="group"></i></button>
+          </h2>
+          <div class="mix">
+            <select id="blend" title="描画モード"></select
+            ><label>不透明度 <input type="number" min="0" max="100" id="opacity" /> %</label>
+          </div>
+          <div id="layerList"></div>
+          <div class="layer-actions">
+            <button data-act="group" title="グループ化 (Ctrl+G)"><i data-lucide="folder"></i></button>
+            <button data-act="merge" title="レイヤーを結合 (Ctrl+E)"><i data-lucide="layers-2"></i></button>
+            <button data-act="newLayer" title="新規レイヤー"><i data-lucide="square-plus"></i></button>
+            <button data-act="duplicate" title="複製 (Ctrl+J)"><i data-lucide="copy"></i></button>
+            <button data-act="mask" title="レイヤーマスクを追加・削除">
+              <i data-lucide="circle-dot"></i>
+            </button>
+            <button data-act="up" title="上へ"><i data-lucide="arrow-up"></i></button>
+            <button data-act="down" title="下へ"><i data-lucide="arrow-down"></i></button>
+            <button data-act="deleteLayer" title="レイヤーを削除"><i data-lucide="trash-2"></i></button>
+          </div>
+        </section>
+      </aside>
+    </main>
+    <div popover id="geometryPanel">
+      <h2>
+        整列<span class="grow"></span
+        ><button popovertarget="geometryPanel" popovertargetaction="hide" title="閉じる">
+          <i data-lucide="x"></i>
+        </button>
+      </h2>
+      <label
+        >基準<select id="alignTo">
+          <option value="layers">選択レイヤー</option>
+          <option value="canvas">カンバス</option>
+          <option value="selection">選択範囲</option>
+        </select></label
+      >
+      <div class="align-tools">
+        <button data-act="left" aria-label="左端揃え" title="左端揃え">
+          <i data-lucide="align-horizontal-justify-start"></i>
+        </button>
+        <button data-act="center" aria-label="水平方向中央揃え" title="水平方向中央揃え">
+          <i data-lucide="align-horizontal-justify-center"></i>
+        </button>
+        <button data-act="right" aria-label="右端揃え" title="右端揃え">
+          <i data-lucide="align-horizontal-justify-end"></i>
+        </button>
+        <button data-act="top" aria-label="上端揃え" title="上端揃え">
+          <i data-lucide="align-vertical-justify-start"></i>
+        </button>
+        <button data-act="middle" aria-label="垂直方向中央揃え" title="垂直方向中央揃え">
+          <i data-lucide="align-vertical-justify-center"></i>
+        </button>
+        <button data-act="bottom" aria-label="下端揃え" title="下端揃え">
+          <i data-lucide="align-vertical-justify-end"></i>
+        </button>
+        <button data-act="distributeX" aria-label="水平方向に分布" title="水平方向に分布">
+          <i data-lucide="align-horizontal-distribute-center"></i>
+        </button>
+        <button data-act="distributeY" aria-label="垂直方向に分布" title="垂直方向に分布">
+          <i data-lucide="align-vertical-distribute-center"></i>
+        </button>
+      </div>
+      <h2>パスファインダー</h2>
+      <div class="path-tools">
+        <button data-act="combine" title="合体">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 2H15V15H2Z M9 9H22V22H9Z" fill="none" stroke="currentColor" stroke-width="1" />
+            <path d="M2 2H15V9H22V22H9V15H2Z" fill="currentColor" fill-rule="evenodd" /></svg
+          >合体</button
+        ><button data-act="subtract" title="前面を削除">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 2H15V15H2Z M9 9H22V22H9Z" fill="none" stroke="currentColor" stroke-width="1" />
+            <path d="M2 2H15V9H9V15H2Z" fill="currentColor" fill-rule="evenodd" /></svg
+          >前面を削除</button
+        ><button data-act="intersect" title="交差">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 2H15V15H2Z M9 9H22V22H9Z" fill="none" stroke="currentColor" stroke-width="1" />
+            <path d="M9 9H15V15H9Z" fill="currentColor" fill-rule="evenodd" /></svg
+          >交差</button
+        ><button data-act="exclude" title="中マド">
+          <svg viewBox="0 0 24 24">
+            <path d="M2 2H15V15H2Z M9 9H22V22H9Z" fill="none" stroke="currentColor" stroke-width="1" />
+            <path d="M2 2H15V15H2Z M9 9H22V22H9Z" fill="currentColor" fill-rule="evenodd" /></svg
+          >中マド
+        </button>
+      </div>
+      <p>Ctrl または Shift で、閉じた単色シェイプを2つ以上選択してください。</p>
+    </div>
+    <div id="menu" popover></div>
+    <dialog>
+      <h2>
+        Framecut の使い方<span class="grow"></span
+        ><button data-act="close" title="閉じる"><i data-lucide="x"></i></button>
+      </h2>
+      <p>
+        PSD・PDF・PNG・JPEG を開くかドロップします。複数の書類は上部のタブで切り替えられます。PDF
+        はページと解像度を指定し、画像レイヤーに変換します。
+      </p>
+      <p>
+        M 長方形・楕円 / L なげなわ / W 自動選択。Shift で追加、Alt で削除。C で枠を調整し、Enter
+        で切り抜きます。Esc で解除します。
+      </p>
+      <p>
+        V 移動 / B ブラシ / E 消しゴム / G 塗りつぶし / I スポイト / X
+        色を交換。レイヤーのマスクをクリックして白で表示、黒で非表示にできます。
+      </p>
+      <p>
+        T で文字の位置をクリック。P でアンカーを置き、ドラッグで曲線を作成します。始点の○をクリックするか
+        Enter
+        で閉じて確定します。始点の移動はドラッグします。文字やパス、調整レイヤーは一覧のダブルクリックで再編集できます。
+      </p>
+      <p>
+        グループをまたいで Ctrl＋クリックで複数選択、Shift＋クリックで範囲選択できます。
+        ドラッグして緑の線で並べ替え、グループ名の中央で中に移動、親グループの行の上端・下端で外に移動します。Esc
+        で中止できます。
+      </p>
+      <p>
+        Ctrl+G でグループ化、Ctrl+Shift+G で解除、Ctrl+Alt+G でクリッピングマスクの作成・解除、Ctrl+E
+        で結合します。Ctrl+C / Ctrl+V で別のタブにもコピーできます。
+      </p>
+      <p>
+        「ウィンドウ」→「整列・パスファインダー」で整列や分布、閉じた単色シェイプの合体・前面を削除・交差・中マドが使えます。
+      </p>
+      <p>
+        「ファイル」→「書き出し形式」で JPG・PNG・PDF の寸法や画質を設定し、プレビューと容量を確認できます。
+      </p>
+      <p>
+        「ウィンドウ」→「色調補正」でパネルの表示を切り替えます。文字の設定で星を押すと、お気に入りに登録・解除できます。
+      </p>
+      <p>
+        Ctrl+T 自由変形（枠内で移動、ハンドルで拡大縮小、枠外で回転、Enter で確定、Esc で取消） / Ctrl+J
+        複製 / Ctrl+Z 元に戻す / Ctrl+S または Ctrl+Shift+S
+        で名前を付けて保存（PSD・JPEG・PNG・PDF）。スペース＋ドラッグで移動、ホイールでズーム。
+      </p>
+      <p>
+        RGB 8 bit で編集。CMYK は簡易変換です。各辺 16,384 px・合計 4,000
+        万画素以内。切り抜き時は背景以外の枠外データを保持します。外部リンク、複雑な効果などの複雑なPSDは対象外です。
+      </p>
+    </dialog>
+    <dialog id="saving" aria-label="保存中" closedby="none">ファイルを作成しています…</dialog>
+    <dialog id="exportDialog" aria-labelledby="exportTitle">
+      <form id="exportForm">
+        <h2 id="exportTitle">
+          <i data-lucide="download"></i>書き出し形式<span class="grow"></span
+          ><button type="button" id="exportClose" title="閉じる"><i data-lucide="x"></i></button>
+        </h2>
+        <div class="export-layout">
+          <div class="export-left">
+            <div id="exportPreview"><canvas id="exportImage"></canvas></div>
+            <div class="export-line">
+              <button type="button" id="exportZoom" title="表示倍率を切り替え">100%</button
+              ><span id="exportName"></span><strong id="exportBytes" aria-live="polite"></strong>
+            </div>
+          </div>
+          <div class="export-right">
+            <h3>ファイル設定</h3>
+            <label
+              >形式<select id="exportFormat">
+                <option value="jpg">JPG</option>
+                <option value="png">PNG</option>
+                <option value="pdf">PDF</option>
+              </select></label
+            >
+            <label id="exportAlphaRow"
+              ><input id="exportAlpha" type="checkbox" checked />透明部分を保持</label
+            >
+            <label id="exportCompressionRow"
+              >圧縮<select id="exportCompression">
+                <option value="lossless">可逆圧縮</option>
+                <option value="jpeg">JPEG 圧縮</option>
+              </select></label
+            >
+            <label id="qualityRow"
+              >画質<input type="range" min="1" max="100" id="exportSlider" value="95" /><input
+                type="number"
+                id="exportQuality"
+                min="1"
+                max="100"
+                required
+                value="95"
+              />%</label
+            >
+            <label id="limitRow"
+              >容量の上限<input
+                type="number"
+                id="exportLimit"
+                min="1"
+                max="1000000"
+                placeholder="指定なし"
+              />KB</label
+            >
+            <h3>画像サイズ</h3>
+            <label
+              >倍率<input
+                id="exportScale"
+                type="number"
+                min="0.001"
+                step="any"
+                required
+                value="100"
+              />%</label
+            >
+            <label>幅<input id="exportWidth" type="number" min="1" max="16384" required />px</label>
+            <label>高さ<input id="exportHeight" type="number" min="1" max="16384" required />px</label>
+            <label><input id="exportLock" type="checkbox" checked />縦横比を固定</label>
+            <label id="exportResolutionRow"
+              >解像度<input
+                type="number"
+                id="exportResolution"
+                min="1"
+                max="9600"
+                step="any"
+                required
+              />ppi</label
+            >
+            <p id="exportHint"></p>
+            <div role="alert" id="exportError"></div>
+          </div>
+        </div>
+        <div class="dialog-actions">
+          <button type="button" id="exportReset">初期設定に戻す</button><span class="grow"></span
+          ><button type="button" id="exportCancel">キャンセル</button
+          ><button type="submit" class="primary" id="exportSubmit">書き出し</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="settings">
+      <form>
+        <h2 id="title"></h2>
+        <div id="controls"></div>
+        <p id="error"></p>
+        <div class="dialog-actions">
+          <button type="button" id="cancel">キャンセル</button
+          ><button type="submit" class="primary">適用</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog id="pdfImport" aria-labelledby="pdfTitle">
+      <form method="dialog" id="pdfForm" class="document-form">
+        <h2 id="pdfTitle"><i data-lucide="file-text"></i>PDF を開く</h2>
+        <div id="pdfName"></div>
+        <div id="pdfPreview"></div>
+        <div class="pages">
+          <button type="button" id="previousPage" title="前のページ">
+            <i data-lucide="chevron-left"></i>
+          </button>
+          <input type="number" id="pageNumber" aria-label="ページ" required min="1" value="1" />
+          <span id="pageCount"></span>
+          <button type="button" id="nextPage" title="次のページ">
+            <i data-lucide="chevron-right"></i>
+          </button>
+        </div>
+        <label
+          >解像度<span class="unit"
+            ><input id="pdfPpi" type="number" min="1" max="9600" value="150" required />ppi</span
+          ></label
+        >
+        <output id="pdfSize"></output>
+        <p>選択したページを1枚の画像レイヤーとして読み込みます。</p>
+        <div id="pdfError" class="form-error" role="alert"></div>
+        <div class="dialog-actions">
+          <button id="pdfCancel" type="button">キャンセル</button>
+          <button class="primary" id="pdfConfirm" type="submit">開く</button>
+        </div>
+      </form>
+    </dialog>
+    <div role="status" hidden></div>
+    <script type="module" src="/main.ts"></script>
+  </body>
+</html>
