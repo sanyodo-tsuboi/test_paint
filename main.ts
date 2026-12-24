@@ -1,15 +1,20 @@
 import {
+  isBackground,
   peers,
-  copyTree,
   clickRow,
-  selectRows,
+  selectPaths,
   ordered,
   replaceRows,
-  duplicate,
-  merged,
-  align,
-  extent,
-} from './stack'
+  type LayerTree,
+  activePath,
+  rowAt,
+  collapseSelection,
+  insertCopies,
+  canStep,
+  stepRows,
+} from './layer-tree'
+import { attachLayerDrag } from './layer-drag'
+import { copyTree, duplicate, merged, align, extent } from './stack'
 import { isShape, pathfinder } from './pathfinder'
 import { exportDialog, exportImage, download } from './export-ui'
 import { editTone } from './tone'
@@ -91,7 +96,6 @@ import {
   draw,
   encode,
   load,
-  isBackground,
   walk,
   reframe,
   fromImage,
@@ -206,15 +210,10 @@ const blend = el<HTMLSelectElement>('blend'),
   opacity = input('opacity')
 const overlay = el<Surface>('overlay')
 for (const [mode, title] of Object.entries(modes)) blend.add(new Option(title, mode))
-type State = {
+type State = LayerTree & {
   frame: Rect
   selection?: Rect
   mask?: Surface
-  layers: Layer[]
-  active: number
-  picked: number[]
-  anchor: number
-  folder: number[]
   ppi: number
   dirty: boolean
 }
@@ -235,7 +234,7 @@ let diameter = 36,
   tolerance = 24,
   contiguous = true
 let selectionMode = 'replace'
-const active = () => peers(state)[state.active]
+const active = () => rowAt(state).layer
 const sampleCrop = { x: 216, y: 185, w: 284, h: 199 }
 const file = el<HTMLInputElement>('file')
 const grid = el<HTMLInputElement>('grid')
@@ -268,7 +267,6 @@ function snapshot(s: State): State {
     ...s,
     layers: copyTree(s.layers),
     picked: [...s.picked],
-    folder: [...s.folder],
     selection: s.selection ? { ...s.selection } : undefined,
   }
 }
@@ -303,10 +301,8 @@ function addTab(
     state: {
       frame: { x: 0, y: 0, w, h },
       layers: copyTree(next.layers),
-      folder: [],
-      picked: [next.layers.length - 1],
-      anchor: next.layers.length - 1,
-      active: next.layers.length - 1,
+      picked: [[next.layers.length - 1]],
+      anchor: [next.layers.length - 1],
       selection: demo ? { ...sampleCrop } : undefined,
       ppi,
       dirty: false,
@@ -340,25 +336,28 @@ function refresh() {
   el('size').textContent = frame.w + ' × ' + frame.h + ' px'
   el('count').textContent =
     (state.picked.length > 1 ? state.picked.length + ' / ' : '') + String(Array.from(walk(layers)).length)
+  const selectionLayers = selectedLayers()
   const pass = blend.querySelector<HTMLOptionElement>('[value="pass through"]')
-  if (selectedLayers().every((l) => l.children) && !pass) blend.add(new Option('通過', 'pass through'), 0)
-  if (!selectedLayers().every((l) => l.children)) pass?.remove()
+  if (selectionLayers.every((l) => l.children) && !pass) blend.add(new Option('通過', 'pass through'), 0)
+  if (!selectionLayers.every((l) => l.children)) pass?.remove()
   blend.value = active().blendMode ?? 'normal'
-  blend.disabled = selectedLayers().some((l) => !!l.adjustment || isBackground(l))
+  blend.disabled = selectionLayers.some((l) => !!l.adjustment || isBackground(l))
   opacity.value = String(Math.round((active().opacity ?? 1) * 100))
-  opacity.disabled = selectedLayers().some(isBackground)
+  opacity.disabled = selectionLayers.some(isBackground)
   const list = el('layerList')
+  const selected = new Set(state.picked.map((p) => p.join('/')))
+  const focused = activePath(state).join('/')
   list.replaceChildren()
   function rows(stack: Layer[], folder: number[]) {
-    const same = folder.join('/') === state.folder.join('/')
     stack.forEach((layer, i) => {
-      const current = same && state.picked.includes(i)
+      const path = [...folder, i]
+      const current = selected.has(path.join('/'))
       if (layer.children && layer.opened !== false) rows(layer.children, [...folder, i])
       const row = document.createElement('div')
       row.className = 'layer' + (current ? ' active' : '') + (layer.children ? ' group-row' : '')
       row.style.paddingLeft = 4 + folder.length * 13 + 'px'
-      row.dataset.path = [...folder, i].join('/')
-      row.title = (layer.name ?? 'レイヤー') + ' · Ctrl で複数選択、Shift で範囲選択'
+      row.dataset.path = path.join('/')
+      row.title = (layer.name ?? 'レイヤー') + ' · Ctrl で複数選択、Shift で範囲選択、ドラッグで移動'
       const button = document.createElement('button')
       button.title = layer.name + (layer.hidden ? ' を表示' : ' を非表示')
       button.append(createElement(layer.hidden ? EyeOff : Eye))
@@ -377,7 +376,7 @@ function refresh() {
           img.width * scale,
           img.height * scale,
         )
-        if (same && state.active === i && mask === maskMode) c.className = 'selected'
+        if (row.dataset.path === focused && mask === maskMode) c.className = 'selected'
         c.title = mask ? 'マスクを編集' : 'レイヤーを編集'
         c.dataset.mask = String(mask)
         row.append(c)
@@ -391,11 +390,7 @@ function refresh() {
         toggle.append(createElement(layer.opened === false ? ChevronRight : ChevronDown))
         toggle.onclick = (e) => {
           e.stopPropagation()
-          if (
-            layer.opened !== false &&
-            state.folder.slice(0, folder.length + 1).join('/') === [...folder, i].join('/')
-          )
-            selectRows(state, [i], folder)
+          if (layer.opened !== false) collapseSelection(state, path)
           stack[i] = { ...layer, opened: layer.opened === false }
           refresh()
         }
@@ -421,7 +416,7 @@ function refresh() {
         if (!current || state.picked.length > 1 || e.ctrlKey || e.shiftKey || mask !== maskMode) {
           pen = []
           editingPath = false
-          clickRow(state, folder, i, e)
+          clickRow(state, path, e)
           maskMode = mask && state.picked.length === 1
           refresh()
         }
@@ -429,7 +424,7 @@ function refresh() {
       row.ondblclick = () => editLayer()
       row.oncontextmenu = (e) => {
         e.preventDefault()
-        if (!current) selectRows(state, [i], folder)
+        if (!current) selectPaths(state, [path])
         maskMode = false
         refresh()
         showMenu(document.querySelector('[data-menu=layer]')!)
@@ -442,6 +437,17 @@ function refresh() {
   renderView()
   setTool(tool)
 }
+attachLayerDrag(
+  el('layerList'),
+  () => state,
+  () => !drag && !settings.open && !pen.length && start.hidden,
+  (move) => {
+    maskMode = false
+    commit(move)
+    el('layerList').querySelector('.active')?.scrollIntoView({ block: 'nearest' })
+  },
+  message,
+)
 function remember(previous: State) {
   undo.push(snapshot(previous))
   // Image data is shared until a layer is edited.
@@ -480,7 +486,8 @@ function restore(from: State[], to: State[]) {
   refresh()
 }
 function put(layer: Layer) {
-  peers(state)[state.active] = layer
+  const row = rowAt(state)
+  row.list[row.index] = layer
 }
 function insert(layer: Layer) {
   insertMany([layer])
@@ -528,13 +535,13 @@ function editLayer() {
 }
 blend.onchange = () =>
   commit(() => {
-    const list = peers(state)
-    for (const i of state.picked) list[i] = { ...list[i], blendMode: blend.value as Layer['blendMode'] }
+    for (const { list, index, layer } of ordered(state))
+      list[index] = { ...layer, blendMode: blend.value as Layer['blendMode'] }
   })
 opacity.onchange = () =>
   commit(() => {
-    for (const i of state.picked)
-      peers(state)[i] = { ...peers(state)[i], opacity: clamp(+opacity.value, 0, 100) / 100 }
+    for (const { list, index, layer } of ordered(state))
+      list[index] = { ...layer, opacity: clamp(+opacity.value, 0, 100) / 100 }
   })
 function addMask(layer: Layer, selection: Surface) {
   const gray = surface(selection.width, selection.height)
@@ -621,11 +628,10 @@ async function save(format: Format | 'choose' | 'export' = 'choose', quality = 0
     if (saving.open) saving.close()
   }
 }
-function disabled(action: string) {
-  const items = selectedLayers()
-  const list = peers(state)
+function disabled(action: string, rows = ordered(state)) {
+  const items = rows.map((r) => r.layer)
   const locked = items.some(isBackground)
-  const many = items.length > 1
+  const many = state.picked.length > 1
   if (alignActions.includes(action))
     return (
       locked || items.some((l) => l.adjustment) || (action.startsWith('distribute') && items.length < 3)
@@ -640,9 +646,9 @@ function disabled(action: string) {
     case 'ungroup':
       return !active().children || !active().children?.length
     case 'clip':
-      return state.active === 0 || locked
+      return rowAt(state).index === 0 || locked
     case 'merge':
-      return !many && !active().children && state.active === 0
+      return rows.length === 1 && !rows[0].layer.children && rows[0].index === 0
     case 'pasteLayers':
       return !clipboard
     case 'repair':
@@ -650,11 +656,11 @@ function disabled(action: string) {
     case 'style':
       return !!active().adjustment || isBackground(active())
     case 'deleteLayer':
-      return !state.folder.length && list.length === items.length
+      return rows.filter((r) => r.list === state.layers).length === state.layers.length
     case 'up':
-      return Math.max(...state.picked) === list.length - 1 || locked
+      return !canStep(rows, 1)
     case 'down':
-      return Math.min(...state.picked) === 0 || isBackground(list[Math.min(...state.picked) - 1])
+      return !canStep(rows, -1)
     case 'mask':
       return isBackground(active()) && !active().mask
     case 'invert':
@@ -683,9 +689,10 @@ function updateSelection() {
     field.value = String(s?.[key] ?? (key === 'x' || key === 'y' ? 0 : frame[key]))
     field.max = String({ x: frame.w - 1, y: frame.h - 1, w: frame.w, h: frame.h }[key])
   }
+  const rows = ordered(state)
   document
     .querySelectorAll<HTMLButtonElement>('[data-act]')
-    .forEach((b) => (b.disabled = disabled(b.dataset.act!)))
+    .forEach((b) => (b.disabled = disabled(b.dataset.act!, rows)))
   paintOverlay()
   box.hidden = !s || (!!state.mask && tool !== 'crop')
   el('shade').hidden = !s || tool !== 'crop'
@@ -1044,7 +1051,7 @@ function beginEdit(e: PointerEvent, start: Point) {
     }
     return
   }
-  if (tool === 'move' && (isBackground(layer) || layer.adjustment))
+  if (tool === 'move' && selectedLayers().some((l) => isBackground(l) || l.adjustment))
     return message('移動する画像レイヤーを選んでください。')
   if (tool === 'pen') {
     if (nearStart(p)) {
@@ -1069,7 +1076,7 @@ function beginEdit(e: PointerEvent, start: Point) {
 }
 function continueEdit(d: Drag, e: PointerEvent) {
   const p = imagePoint(e),
-    layer = peers(d.before)[d.before.active]
+    layer = rowAt(d.before).layer
   if (tool === 'lasso') {
     pathPoints.push(p)
     paintOverlay()
@@ -1078,10 +1085,10 @@ function continueEdit(d: Drag, e: PointerEvent) {
   if (tool === 'pen') return penDrag(p)
   if (tool === 'move') {
     const a = pointer(e)
-    for (const i of state.picked) {
-      const l = peers(d.before)[i]
+    for (const { path, list, index } of ordered(state)) {
+      const l = rowAt(d.before, path).layer
       if (!isBackground(l) && !l.adjustment)
-        peers(state)[i] = move(
+        list[index] = move(
           l,
           Math.round((a.x - d.startX) / view.scale),
           Math.round((a.y - d.startY) / view.scale),
@@ -1220,8 +1227,8 @@ function freeTransform() {
       if (multi) {
         const m = matrix(v)
         return commit(() => {
-          const list = peers(state)
-          for (const i of state.picked) list[i] = transform(list[i], m, state.frame)
+          for (const { list, index, layer } of ordered(state))
+            list[index] = transform(layer, m, state.frame)
         })
       }
       const source =
@@ -1264,7 +1271,10 @@ function correction(kind: string, old?: AdjustmentLayer) {
   function preview(adjustment?: AdjustmentLayer) {
     const layers = copyTree(state.layers)
     if (adjustment)
-      peers({ ...state, layers }).splice(state.active + (old ? 0 : 1), old ? 1 : 0, { ...base, adjustment })
+      peers({ ...state, layers }).splice(rowAt(state).index + (old ? 0 : 1), old ? 1 : 0, {
+        ...base,
+        adjustment,
+      })
     draw(layers, state.frame, picture)
   }
   if (kind === 'brightness/contrast') {
@@ -1293,7 +1303,7 @@ function correction(kind: string, old?: AdjustmentLayer) {
         ? { type: 'levels' as const }
         : { type: 'hue/saturation' as const }
   // Histogram reflects only layers below the adjustment being edited.
-  const below = state.active + (old ? 0 : 1)
+  const below = rowAt(state).index + (old ? 0 : 1)
   const isolate = kind === 'levels' && below < peers(state).length
   if (isolate) draw(peers(state).slice(0, below), state.frame, picture)
   try {
@@ -1306,23 +1316,25 @@ const alignActions = ['left', 'center', 'right', 'top', 'middle', 'bottom', 'dis
 const pathActions = ['combine', 'subtract', 'intersect', 'exclude'] as const
 let clipboard: { layers: Layer[]; links: DocumentData['psd']['linkedFiles']; frame: Rect } | undefined
 function selectedLayers() {
-  const list = peers(state)
-  return ordered(state).map((i) => list[i])
+  return ordered(state).map((r) => r.layer)
 }
 function insertMany(items: Layer[]) {
   const list = peers(state)
-  const start = Math.max(...state.picked) + 1
+  const folder = activePath(state).slice(0, -1)
+  const start =
+    ordered(state)
+      .filter((r) => r.list === list)
+      .at(-1)!.index + 1
   list.splice(start, 0, ...items)
-  selectRows(
+  selectPaths(
     state,
-    items.map((_, n) => start + n),
+    items.map((_, n) => [...folder, start + n]),
   )
   maskMode = false
 }
 function stackAction(action: string): boolean {
-  const list = peers(state)
-  const indices = ordered(state)
-  const items = selectedLayers()
+  const rows = ordered(state)
+  const items = rows.map((r) => r.layer)
   const layer = active()
   if (alignActions.includes(action)) {
     const target = el<HTMLSelectElement>('alignTo').value
@@ -1336,7 +1348,7 @@ function stackAction(action: string): boolean {
     commit(() => align(state, action, rect))
   } else if (pathActions.some((a) => a === action)) {
     const shape = pathfinder(items, action as (typeof pathActions)[number], state.frame)
-    commit(() => replaceRows(state, indices, [shape]))
+    commit(() => replaceRows(state, rows, [shape]))
   } else
     switch (action) {
       case 'group':
@@ -1345,7 +1357,7 @@ function stackAction(action: string): boolean {
             !i && item.clipping ? { ...item, clipping: false } : item,
           )
           commit(() =>
-            replaceRows(state, indices, [
+            replaceRows(state, rows, [
               {
                 name: 'グループ',
                 opened: true,
@@ -1363,7 +1375,7 @@ function stackAction(action: string): boolean {
         commit(() =>
           replaceRows(
             state,
-            indices,
+            rows,
             layer.children!.map((l) => ({
               ...l,
               hidden: layer.hidden || l.hidden,
@@ -1377,8 +1389,12 @@ function stackAction(action: string): boolean {
         commit(() => put({ ...layer, clipping: !layer.clipping }))
         break
       case 'merge': {
-        const range = items.length > 1 || layer.children ? indices : [state.active - 1, state.active]
-        const parts = range.map((i) => list[i])
+        const top = rows[0]
+        const range =
+          items.length > 1 || top.layer.children
+            ? rows
+            : [rowAt(state, [...top.path.slice(0, -1), top.index - 1]), top]
+        const parts = range.map((r) => r.layer)
         const result = merged(parts, state.frame, parts[0].name ?? '結合レイヤー')
         commit(() => replaceRows(state, range, [result]))
         break
@@ -1405,26 +1421,16 @@ function stackAction(action: string): boolean {
         break
       }
       case 'duplicate':
-        if (items.length === 1 && state.selection && !layer.adjustment && !layer.children) return false
-        commit(() => insertMany(items.map((l) => duplicate(l, guid))))
+        if (state.picked.length === 1 && state.selection && !layer.adjustment && !layer.children)
+          return false
+        commit(() => insertCopies(state, rows, (l) => duplicate(l, guid)))
         break
       case 'deleteLayer':
-        commit(() => replaceRows(state, indices, []))
+        commit(() => replaceRows(state, rows, []))
         break
       case 'up':
       case 'down':
-        commit(() => {
-          const delta = action === 'up' ? 1 : -1
-          for (const i of delta > 0 ? [...indices].reverse() : indices) {
-            const j = i + delta
-            ;[list[i], list[j]] = [list[j], list[i]]
-          }
-          if (list[0].clipping) list[0] = { ...list[0], clipping: false }
-          selectRows(
-            state,
-            indices.map((i) => i + delta),
-          )
-        })
+        commit(() => stepRows(state, rows, action === 'up' ? 1 : -1))
         break
       default:
         return false
@@ -1460,7 +1466,7 @@ function layerAction(action: string) {
       styleDialog(layer, (next, preview) => {
         if (!preview) return commit(() => put(next))
         const layers = copyTree(state.layers)
-        peers({ ...state, layers })[state.active] = next
+        peers({ ...state, layers })[rowAt(state).index] = next
         draw(layers, state.frame, picture)
       })
       break
@@ -1891,10 +1897,11 @@ const menus: Record<string, string[][]> = {
 function showMenu(button: HTMLElement) {
   const bounds = button.getBoundingClientRect()
   menu.replaceChildren()
+  const rows = ordered(state)
   for (const [act, title, key] of menus[button.dataset.menu!]) {
     const item = document.createElement('button')
     item.dataset.act = act
-    item.disabled = disabled(act)
+    item.disabled = disabled(act, rows)
     item.textContent =
       act === 'clip' && active().clipping
         ? 'クリッピングマスクを解除'

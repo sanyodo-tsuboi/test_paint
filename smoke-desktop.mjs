@@ -134,6 +134,70 @@ async function testEditing(page, saveAs) {
   console.log('Preferences, path closure, direct transform and editable color adjustments passed.')
 }
 
+async function testLayerDrag(page, pixels, roundtrip) {
+  const key = (k) => page.keyboard.press(k)
+  const row = (path) => page.locator('.layer[data-path="' + path + '"]')
+  const paths = (selector = '.layer') =>
+    page.locator(selector).evaluateAll((rows) => rows.map((r) => r.dataset.path))
+  const selected = () => paths('.layer.active')
+  const order = async () => (await pixels())[1]
+  const blue = [0, 0, 255, 255],
+    red = [255, 0, 0, 255]
+  async function drag(from, to, fraction, expected, cancel = false) {
+    await page.locator('.sidebar').evaluate((sidebar) => (sidebar.scrollTop = sidebar.scrollHeight))
+    const a = await row(from).boundingBox(),
+      b = await row(to).boundingBox()
+    await page.mouse.move(a.x + a.width * 0.6, a.y + a.height * 0.5)
+    await page.mouse.down()
+    await page.mouse.move(b.x + b.width * 0.6, b.y + b.height * fraction, { steps: 6 })
+    assert.equal(await page.locator('.layer-drag-badge').count(), 1)
+    if (expected) assert.equal(await row(to).getAttribute('data-drop'), expected)
+    else assert.equal(await page.locator('.layer[data-drop]').count(), 0)
+    if (cancel) await key('Escape')
+    await page.mouse.up()
+    assert.equal(await page.locator('.layer-drag-badge').count(), 0)
+  }
+  // Each shape has different pixels in the overlap. Verify actual compositing
+  // as well as the panel structure after each drag and history change.
+  const initial = ['1', '1/1', '1/0', '0']
+  assert.deepEqual(await paths(), initial)
+  assert.deepEqual(await order(), blue)
+  await drag('1', '1/0', 0.5, null)
+  await drag('1/0', '1', 0.12, 'above', true)
+  assert.deepEqual(await paths(), initial)
+  await drag('1/0', '1', 0.12, 'above')
+  assert.deepEqual(await paths(), ['2', '1', '1/0', '0'])
+  assert.deepEqual(await order(), red)
+  await row('1/0').click({ modifiers: ['Control'] })
+  assert.deepEqual(await selected(), ['2', '1/0'])
+  await page.locator('#opacity').fill('50')
+  await page.locator('#opacity').press('Tab')
+  for (const i of [0, 2]) assert.ok(Math.abs((await pixels())[i][3] - 128) <= 1)
+  await key('Control+z')
+  await key('Control+j')
+  assert.deepEqual(await selected(), ['3', '1/1'])
+  await key('Control+z')
+  await drag('2', '1', 0.5, 'inside')
+  assert.deepEqual(await selected(), ['1/1', '1/0'])
+  assert.deepEqual(await order(), red)
+  await key('Control+z')
+  assert.deepEqual(await selected(), ['2', '1/0'])
+  await row('2').click()
+  await row('1/0').click({ modifiers: ['Shift'] })
+  assert.deepEqual(await selected(), ['2', '1/0'])
+  await key('Control+Shift+z')
+  assert.deepEqual(await selected(), ['1/1', '1/0'])
+  await row('1/1').click()
+  await drag('1/1', '1/0', 0.8, 'below')
+  assert.deepEqual(await order(), blue)
+  await roundtrip('reordered.psd')
+  assert.deepEqual(await paths(), initial)
+  assert.deepEqual(await order(), blue)
+  console.log(
+    'Cross-folder selection, reordering, moving in and out of groups, undo and PSD round trip passed.',
+  )
+}
+
 async function testLayers(page, saveAs, app, directory) {
   const find = (selector) => page.locator(selector)
   const key = (name) => page.keyboard.press(name)
@@ -187,6 +251,7 @@ async function testLayers(page, saveAs, app, directory) {
   assert.equal(await find('.group-row').count(), 1)
   await roundtrip('group.psd')
   assert.equal(await find('.group-row').count(), 1)
+  await testLayerDrag(page, pixels, roundtrip)
   await key('Control+Shift+g')
   assert.equal(await find('.layer.active').count(), 2)
   await key('Control+c')

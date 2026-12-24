@@ -1,3 +1,4 @@
+import { isBackground } from './layer-tree'
 import { styled } from './effects'
 import { readPsd, writePsd, ColorMode, type Layer, type Psd } from 'ag-psd'
 import {
@@ -32,11 +33,6 @@ export const modes = {
   saturation: '彩度',
   color: 'カラー',
   luminosity: '輝度',
-}
-export function isBackground(l: Layer) {
-  return (
-    !l.vectorMask && (l.nameSource === 'bgnd' || (!!l.protected?.position && !!l.transparencyProtected))
-  )
 }
 export function* walk(layers: Layer[]): Generator<Layer> {
   for (const layer of layers) {
